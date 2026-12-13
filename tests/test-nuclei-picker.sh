@@ -20,7 +20,7 @@ FAKE_BIN="$(mktemp -d)"
 cleanup() { rm -rf "$FAKE_TEMPLATES" "$FAKE_BIN"; }
 trap cleanup EXIT
 
-mkdir -p "$FAKE_TEMPLATES"/{cves,exposures,misconfiguration,default-logins}
+mkdir -p "$FAKE_TEMPLATES"/{cves,exposures,misconfiguration,default-logins,workflows,profiles,code,headless}
 export NUCLEI_TEMPLATES_DIR="$FAKE_TEMPLATES"
 
 # nuclei_template_picker checks [ -t 0 ] itself; under a test harness stdin
@@ -29,21 +29,23 @@ export NUCLEI_TEMPLATES_DIR="$FAKE_TEMPLATES"
 # body's logic directly via a thin wrapper that skips the tty gate. This
 # mirrors how test-session.sh carves out the one piece that needs a real
 # controlling terminal rather than skipping the whole suite.
+#
+# Calls the SAME _nuclei_picker_categories() the real function uses, rather
+# than its own copy of the listing logic -- a second copy here is exactly
+# how the workflows/profiles/code/headless exclusion first went untested
+# despite being fixed in the real function.
 nuclei_template_picker_notty_test() {
-  # Reimplement just the tty-independent part by temporarily patching PATH
-  # fzf behavior; the real function's tty check is exercised separately
-  # below via SKIP (documented, not silently ignored).
   if ! command -v fzf >/dev/null 2>&1; then return 1; fi
   local templates_dir="${NUCLEI_TEMPLATES_DIR:-$HOME/nuclei-templates}"
   [ -d "$templates_dir" ] || return 1
-  local entries=() d
-  for d in "$templates_dir"/*/; do
-    [ -d "$d" ] || continue
-    entries+=("$(basename "$d")")
-  done
+  local entries=()
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    entries+=("$line")
+  done < <(_nuclei_picker_categories "$templates_dir")
   [ "${#entries[@]}" -eq 0 ] && return 1
   local choice=""
-  if ! choice="$(printf '%s\n' "${entries[@]}" | sort | fzf --multi)"; then return 1; fi
+  if ! choice="$(printf '%s\n' "${entries[@]}" | fzf --multi)"; then return 1; fi
   [ -z "$choice" ] && return 1
   NUCLEI_TEMPLATE_ARGS=()
   local line
@@ -121,6 +123,21 @@ RC=$?
 set -e
 check $([ "$RC" -ne 0 ] && echo 0 || echo 1) "real picker returns non-zero when fzf isn't installed at all"
 export PATH="$OLD_PATH"
+
+# --- excluded categories must never reach the candidate list at all ---
+# This is the actual regression test: workflows/profiles/code/headless
+# each break a plain -t scan (see the comment in core/nuclei_picker.sh),
+# confirmed by a real operator hitting "[FTL] ... no templates provided
+# for scan" after selecting "workflows". They must never be offered.
+CATEGORIES_OUTPUT="$(_nuclei_picker_categories "$FAKE_TEMPLATES")"
+ALL_EXCLUDED_ABSENT=0
+for bad in workflows profiles code headless; do
+  if printf '%s\n' "$CATEGORIES_OUTPUT" | grep -qxF "$bad"; then
+    ALL_EXCLUDED_ABSENT=1
+  fi
+done
+check $ALL_EXCLUDED_ABSENT "workflows/profiles/code/headless are never offered as pickable categories"
+check $([ "$(printf '%s\n' "$CATEGORIES_OUTPUT" | grep -c .)" -eq 4 ] && echo 0 || echo 1) "the four safe fake categories (cves/exposures/misconfiguration/default-logins) all still appear"
 
 echo
 echo "SKIPPED (needs a real controlling terminal, same caveat as test-session.sh):"

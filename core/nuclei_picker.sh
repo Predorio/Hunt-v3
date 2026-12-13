@@ -12,6 +12,41 @@
 # Depends on: core/common.sh (hunt_info/hunt_warn) already sourced by the
 # caller. Does not source it itself, to avoid double-sourcing guards.
 
+# _nuclei_picker_categories <templates_dir>
+# Echoes one usable category name per line (sorted). Single source of
+# truth for "what's a valid plain -t category" -- both the real picker
+# and its test harness call this, specifically so the exclusion list
+# below can't silently drift between a real fix and a test that forgot
+# to apply it (exactly what happened the first time this was patched).
+#
+# Directories that exist in nuclei-templates but are NOT plain -t
+# template sets, confirmed via a real failure: selecting "workflows"
+# reproduced "[FTL] Could not run nuclei: no templates provided for
+# scan" -- it holds workflow *definitions* (nuclei's -w flag), not
+# scannable templates. "profiles" is the same failure mode (predefined
+# scan profiles, a different flag). "code" templates are silently
+# filtered out by -t unless -code is explicitly passed (a real trust
+# boundary -- it lets templates execute local code snippets as part of
+# matching, not something to enable implicitly from a picker).
+# "headless" needs a working browser engine this environment doesn't
+# reliably have. All four produce an empty/failed scan if picked alone,
+# so they're excluded here rather than offered and silently broken.
+_nuclei_picker_categories() {
+  local templates_dir="$1"
+  local skip_dirs=" workflows profiles code headless "
+  local d name
+  # Portable directory listing -- no -printf/-exec reliance, since Termux's
+  # toybox/busybox find does not reliably support GNU find extensions.
+  for d in "$templates_dir"/*/; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    case "$skip_dirs" in
+      *" $name "*) continue ;;
+    esac
+    printf '%s\n' "$name"
+  done | sort
+}
+
 # nuclei_template_picker
 # Looks for category subdirectories under $NUCLEI_TEMPLATES_DIR (default
 # $HOME/nuclei-templates), lets the operator multi-select some via fzf,
@@ -36,13 +71,11 @@ nuclei_template_picker() {
     return 1
   fi
 
-  # Portable directory listing -- no -printf/-exec reliance, since Termux's
-  # toybox/busybox find does not reliably support GNU find extensions.
-  local entries=() d
-  for d in "$templates_dir"/*/; do
-    [ -d "$d" ] || continue
-    entries+=("$(basename "$d")")
-  done
+  local entries=()
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    entries+=("$line")
+  done < <(_nuclei_picker_categories "$templates_dir")
 
   if [ "${#entries[@]}" -eq 0 ]; then
     hunt_warn "No category subdirectories found under $templates_dir -- skipping template picker."
@@ -54,7 +87,7 @@ nuclei_template_picker() {
   # 'choice=$(...)' with a non-zero fzf exit (ESC = 130, no-match = 1)
   # would abort the whole calling script instead of just this function.
   local choice=""
-  if ! choice="$(printf '%s\n' "${entries[@]}" | sort | fzf \
+  if ! choice="$(printf '%s\n' "${entries[@]}" | fzf \
         --multi \
         --prompt="nuclei templates> " \
         --header="TAB to select one or more categories, ENTER to confirm, ESC to use default severity filter instead" \
