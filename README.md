@@ -1,11 +1,13 @@
 # Hunt Toolkit V2
 
-A safety-hardened rebuild of a 10-script mobile pentest/bug-bounty toolkit
-(Termux + Debian proot, no root). The original tools and their actual
-options are preserved; what's new is a scope allowlist, an emergency STOP
-switch, encrypted session storage, per-run tracking, evidence scaffolding,
-and a set of gap-fill tools that get recommended (never auto-run) when a
-primary tool comes up short.
+A safety-hardened rebuild of a 10-script mobile pentest/bug-bounty toolkit.
+Active tooling (recon, scanning, sqlmap, hydra, john, etc.) runs natively
+in Termux, no root required; a Debian proot runs alongside it specifically
+for Caido and anything else that needs a fuller glibc environment. The
+original tools and their actual options are preserved; what's new is a
+scope allowlist, an emergency STOP switch, encrypted session storage,
+per-run tracking, evidence scaffolding, and a set of gap-fill tools that
+get recommended (never auto-run) when a primary tool comes up short.
 
 > **Authorized use only.** Every module here is an active scanning/attack
 > tool. Use it only against systems you own or are explicitly authorized to
@@ -106,6 +108,23 @@ tests/                -- automated test suite (see below)
    for t in tests/test-*.sh; do echo "== $t =="; bash "$t"; done
    ```
 
+## Keeping Termux alive during long jobs
+
+Android kills backgrounded apps to save battery, and Termux is not
+exempt by default — a recon run or sqlmap session can die mid-way just
+from switching apps or the screen timing out. Before anything long:
+
+- `termux-wake-lock` at the start of a session (`huntoff` to release it
+  when you're done, if you've aliased it) keeps the CPU from sleeping.
+- Android Settings → Apps → Termux → Battery → **Unrestricted** (not
+  "Optimized") — this is the single biggest cause of Termux getting
+  killed outright, independent of the wake lock.
+- Some OEMs (Samsung, Xiaomi/MIUI, OnePlus, etc.) run their own
+  background killer on top of stock Android — check dontkillmyapp.com
+  for your specific device if jobs still die with both of the above set.
+- Run inside **tmux** regardless of the above (see below) — it's the
+  backstop if a kill still slips through.
+
 ## Using it
 
 `bash hunt.sh` opens a menu — it's a convenience layer only; every module
@@ -145,6 +164,77 @@ Brute-force and SQLi stay off until you deliberately flip them in
 `config/settings.conf` (`BRUTE_FORCE_ENABLED=1`, `SQLI_ENABLED=1`), and
 only after separately confirming the program's rules actually allow that
 kind of testing.
+
+### tmux sessions (menu option 1)
+
+"Target workspace" doesn't just `cd` you somewhere — it opens a tmux
+session scoped to that target, named `hunt-<label>` (e.g. `hunt-acme`).
+Picking it again for the same label re-attaches to the same session
+instead of starting a fresh one; picking it for a different label gets
+its own separate session, so two targets never collide the way they
+could in the original toolkit (which used one fixed session name for
+everything).
+
+Why this matters specifically on a phone: Android can and will kill
+Termux's process in the background (app switch, screen off, a battery
+manager deciding it's idle) unless you've exempted it — see "Keeping
+Termux alive during long jobs" above. A plain shell dies with Termux; a
+tmux session survives it, because tmux's server process keeps running
+independently and whatever was mid-run inside it (recon, a scan, sqlmap
+grinding through a long run) just keeps going. Re-opening Termux and
+re-attaching is normal, not a recovery step.
+
+Useful commands if you want to work with the sessions directly, outside
+`hunt.sh`'s menu:
+
+```bash
+tmux ls                      # list every running hunt-<label> session
+tmux attach -t hunt-acme     # jump back into a specific one
+# inside a session: Ctrl+b then d -- detaches without killing it
+tmux kill-session -t hunt-acme   # actually end one when you're done with it
+```
+
+If `tmux` isn't installed, option 1 just warns you and tells you which
+directory to `cd` into manually (`targets/<label>`) — everything still
+works, you just lose the keep-alive-through-backgrounding benefit above.
+
+## Debian proot (Caido and other GUI/heavier tooling)
+
+`setup.sh` provisions a Debian container via `proot-distro` alongside
+the native Termux tooling — not a replacement for it. Everything in
+"Using it" above (recon, scan, sqlmap, etc.) runs natively in Termux;
+the Debian proot exists specifically for Caido (a proxy/intercept tool
+for manual testing, the kind of thing you'd normally run as a desktop
+GUI app) and anything else that wants a fuller glibc Linux environment
+than Termux's bionic-libc userspace provides.
+
+What's in there after `setup.sh` runs: `nmap`, `python3`, `git`,
+`build-essential`, `firefox-esr`, and Caido's CLI at `/usr/local/bin/
+caido-cli` (fetched from `caido.download`'s own release API — if that
+step failed silently during setup, see the fallback instructions it
+printed, or check manually with `curl -sL https://caido.download/
+releases/latest`).
+
+Entering it and starting Caido:
+
+```bash
+deb                                         # alias for: proot-distro login debian --shared-tmp
+caido-cli --listen 127.0.0.1:8080
+```
+
+Then, in Firefox (inside the proot, since that's where `firefox-esr`
+was installed) or any browser on the device: install the **FoxyProxy**
+extension and point it at `127.0.0.1:8080`. Don't rely on Android's
+system-wide Wi-Fi proxy setting for this — it's not reliably honored by
+every Firefox build, which is exactly why FoxyProxy is the documented
+path here rather than the OS-level proxy toggle.
+
+Why hydra/john aren't in here: they build and run fine natively in
+Termux once configured with the right install prefix (`./configure
+--prefix="$PREFIX"` — see `setup.sh`'s own build steps for the working
+version), so there's no reason to duplicate them inside the proot too.
+Debian is specifically for the handful of tools that genuinely need a
+non-Termux environment, not a second copy of everything.
 
 ## Fallback / gap-fill tools
 
