@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# modules/recon.sh — V2 wrapper around the original recon.sh logic.
+# Usage: bash modules/recon.sh <in-scope-domain> [target-name] [--auth]
+#
+# Standardized startup sequence: load core, validate label, STOP check,
+# scope check, unique run dir, private log, dependency check, THEN the
+# original recon workflow -- unchanged in its tool options/arguments.
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+HUNT_ROOT="$ROOT"
+source "$ROOT/core/common.sh"
+source "$ROOT/core/scope.sh"
+source "$ROOT/core/safety.sh"
+source "$ROOT/core/logging.sh"
+source "$ROOT/core/runner.sh"
+source "$ROOT/core/recommend.sh"
+source "$ROOT/core/nuclei_picker.sh"
+[ -f "$ROOT/config/settings.conf" ] && source "$ROOT/config/settings.conf"
+
+hunt_stop_check
+
+ARGS=(); AUTHFLAG=0
+for a in "$@"; do
+  if [ "$a" = "--auth" ]; then AUTHFLAG=1; else ARGS+=("$a"); fi
+done
+DOM="${ARGS[0]:-}"; T="${ARGS[1]:-$DOM}"
+[ -z "$DOM" ] && { echo "Usage: recon.sh <domain> [target-name] [--auth]"; exit 1; }
+
+hunt_validate_label "$T"
+# The module validates scope on its own -- it does not trust that
+# hunt.sh (or whatever launched it) already checked this.
+hunt_scope_require "$DOM"
+
+hunt_require_cmd subfinder assetfinder dnsx httpx gau katana gf nuclei
+
+# ---- V2 paths (this is the "fix the hardcoded paths" step: the
+# original used $HOME/hunt/targets/$T, V2 uses the validated root) ----
+D="$ROOT/targets/$T/recon"
+mkdir -p "$D"
+
+RUN_ID="$(hunt_run_id)"
+RUN_DIR="$(runner_run_dir "$T" "$RUN_ID")"
+STAGE_DIR="$(runner_stage_dir "$RUN_DIR" recon)"
+hunt_log_init "$STAGE_DIR/module.log"
+runner_mark_start "$STAGE_DIR"
+hunt_log "recon starting: domain=$DOM target=$T run=$RUN_ID"
+
+cd "$D" || exit 1
+termux-wake-lock 2>/dev/null || true
+
+AUTHHDR=()
+if [ "$AUTHFLAG" = "1" ]; then
+  # Session now comes from the encrypted session store, not a plaintext
+  # cookie file. Decrypting here means the operator is prompted once,
+  # interactively, for this run -- nothing is cached to disk unencrypted.
+  if bash "$ROOT/core/session.sh" show "$T" >/dev/null 2>&1; then
+    hunt_log "Auth enabled: decrypting saved session for '$T'"
+    COOKIE_LINE="$(bash "$ROOT/core/session.sh" get "$T")" || hunt_fatal "Failed to decrypt session for '$T'"
+    AUTHHDR=(-H "$COOKIE_LINE")
+    unset COOKIE_LINE
+  else
+    hunt_warn "--auth given but no stored session for '$T'. Run: bash core/session.sh set $T"
+  fi
+fi
+
+RL="${MAX_HTTP_RATE:-30}"; NRL="${MAX_NUCLEI_RATE:-15}"
+SEV="medium,high,critical"
+STDOUT_LOG="$STAGE_DIR/stdout.log"
+: > "$STDOUT_LOG"
+EXIT_CODE=0
+FAILED_STEP=""
+
+# run_step <description> <critical:0|1> -- <command...>
+# Explicit per-step exit-code check -- NOT the "{ ...lots of commands... }
+# || EXIT_CODE=$?" pattern this replaces. That pattern silently swallowed
+# any failure except the very last command in the block, because (a) set -e
+# doesn't trigger inside a compound command used as an || operand, and
+# (b) the compound command's own exit status is just whatever its last
+# command returned. Confirmed with a minimal repro before writing this fix.
+# critical=1: a failure here stops the rest of the pipeline (nothing
+# downstream can be trusted). critical=0: logged and reported, but later
+# steps still run (e.g. gau failing doesn't invalidate recon as a whole).
+run_step() {
+  local desc="$1" critical="$2"; shift 2
+  [ "$1" = "--" ] && shift
+  hunt_info "$desc"
+  echo "=== $desc ===" >> "$STDOUT_LOG"
+  # The command must be protected by || at the exact point it runs -- under
+  # set -e, checking $? on a *later* line is too late, because -e aborts
+  # the whole script the instant the unprotected command returns non-zero
+  # (this is exactly the kind of mistake that caused the original bug, so
+  # this function never lets a wrapped command's failure propagate as an
+  # unprotected non-zero return/exit; failure is tracked via EXIT_CODE/
+  # FAILED_STEP instead, and this always returns 0 itself).
+  local code=0
+  "$@" >> "$STDOUT_LOG" 2>&1 || code=$?
+  if [ "$code" -ne 0 ]; then
+    hunt_err "$desc failed (exit $code) -- see $STDOUT_LOG"
+    EXIT_CODE="$code"
+    [ "$critical" = "1" ] && FAILED_STEP="$desc"
+  fi
+  return 0
+}
+
+# For a piped step (tool | anew file), $? after the pipe is anew's exit
+# code, not the tool's -- check PIPESTATUS[0] for the tool itself so a
+# crashing subfinder/dnsx/httpx doesn't look identical to "ran fine, found
+# nothing" just because anew (which almost never fails) exited 0.
+run_piped_step() {
+  local desc="$1" critical="$2"; shift 2
+  [ "$1" = "--" ] && shift
+  hunt_info "$desc"
+  echo "=== $desc ===" >> "$STDOUT_LOG"
+  local code=0
+  eval "$* >> \"\$STDOUT_LOG\" 2>&1" || code="${PIPESTATUS[0]}"
+  if [ "$code" -ne 0 ]; then
+    hunt_err "$desc: the tool itself exited $code (anew may still show 0) -- see $STDOUT_LOG"
+    EXIT_CODE="$code"
+    [ "$critical" = "1" ] && FAILED_STEP="$desc"
+  fi
+  return 0
+}
+
+run_piped_step "Subdomains (subfinder)" 0 -- 'subfinder -d "$DOM" -silent | anew subs.txt'
+run_piped_step "Subdomains (assetfinder)" 0 -- 'assetfinder --subs-only "$DOM" | anew subs.txt'
+echo "$DOM" | anew subs.txt >/dev/null
+SUBCOUNT_RUN=$(wc -l < subs.txt 2>/dev/null || echo 0)
+echo "subs.txt: $SUBCOUNT_RUN total (cumulative across all runs)" >> "$STDOUT_LOG"
+
+if [ -z "$FAILED_STEP" ]; then
+  run_piped_step "Resolving (dnsx)" 1 -- 'dnsx -l subs.txt -silent -rl 50 | anew resolved.txt'
+fi
+
+RESOLVED_COUNT=$([ -f resolved.txt ] && wc -l < resolved.txt || echo 0)
+if [ -z "$FAILED_STEP" ] && [ "$RESOLVED_COUNT" -eq 0 ]; then
+  hunt_warn "resolved.txt is empty -- nothing for httpx to probe. This is a legitimate zero-results case (not a crash), but everything downstream will be skipped."
+  FAILED_STEP=""   # not a failure, just nothing to do
+  SKIP_REST=1
+fi
+
+if [ -z "${SKIP_REST:-}" ] && [ -z "$FAILED_STEP" ]; then
+  hunt_stop_check   # re-checked immediately before each active operation
+  rm -f httpx_full.txt   # explicit fresh start, not relying on -o to truncate
+  run_step "Probing live hosts (httpx)" 1 -- \
+    httpx -l resolved.txt -silent -rl "$RL" -threads 25 "${AUTHHDR[@]}" \
+      -status-code -title -tech-detect -o httpx_full.txt
+fi
+
+HTTPX_THIS_RUN=$([ -f httpx_full.txt ] && wc -l < httpx_full.txt || echo 0)
+echo "httpx_full.txt: $HTTPX_THIS_RUN result(s) THIS run (probed $RESOLVED_COUNT resolved host(s))" >> "$STDOUT_LOG"
+if [ -z "$FAILED_STEP" ] && [ -n "${SKIP_REST:-}" ]; then
+  : # already warned above
+elif [ -z "$FAILED_STEP" ] && [ "$HTTPX_THIS_RUN" -eq 0 ]; then
+  hunt_warn "httpx ran cleanly but found 0 live hosts out of $RESOLVED_COUNT probed this run. (live.txt below may still show older results from a previous run -- that's historical, not from this run.)"
+  SKIP_REST=1
+fi
+
+if [ -z "${SKIP_REST:-}" ] && [ -z "$FAILED_STEP" ]; then
+  awk '{print $1}' httpx_full.txt > live_this_run.txt
+  anew live.txt < live_this_run.txt >/dev/null
+
+  run_piped_step "URL collection (archives, gau)" 0 -- 'gau --threads 3 --subs "$DOM" 2>/dev/null | anew urls.txt'
+
+  hunt_stop_check
+  # Crawl/scan what THIS run actually verified live, not the cumulative
+  # live.txt -- a host from an earlier run that's no longer resolving/live
+  # shouldn't still get crawled or nuclei'd today.
+  run_piped_step "Crawling (katana)" 0 -- \
+    'katana -list live_this_run.txt -d 2 -jc -silent -rl "$RL" -c 10 "${AUTHHDR[@]}" | anew urls.txt'
+  sort -u urls.txt -o urls.txt 2>/dev/null || true
+
+  hunt_info "Interesting params (gf)"
+  for p in xss sqli ssrf redirect lfi idor rce; do
+    gf "$p" < urls.txt 2>/dev/null | anew "gf_$p.txt" >/dev/null
+  done
+
+  hunt_stop_check
+  # Optional: interactively pick template categories (fzf) instead of the
+  # fixed severity filter below. Never required -- no fzf, no tty, no
+  # templates dir, ESC, or an empty pick all fall straight back to the
+  # exact -severity behavior this module always had.
+  NUCLEI_TEMPLATE_ARGS=()
+  nuclei_template_picker || true
+  if [ "${#NUCLEI_TEMPLATE_ARGS[@]}" -gt 0 ]; then
+    run_step "Nuclei (templates)" 0 -- \
+      nuclei -l live_this_run.txt "${NUCLEI_TEMPLATE_ARGS[@]}" -rl "$NRL" -c 10 -silent "${AUTHHDR[@]}" -o nuclei.txt
+  else
+    run_step "Nuclei ($SEV)" 0 -- \
+      nuclei -l live_this_run.txt -severity "$SEV" -rl "$NRL" -c 10 -silent "${AUTHHDR[@]}" -o nuclei.txt
+  fi
+fi
+
+if [ -n "$FAILED_STEP" ]; then
+  runner_mark_done "$STAGE_DIR" "$EXIT_CODE"
+  hunt_err "recon FAILED at: $FAILED_STEP (exit $EXIT_CODE) -- see $STDOUT_LOG"
+else
+  runner_mark_done "$STAGE_DIR" 0
+  EXIT_CODE=0
+  hunt_log "recon complete: $D (run $RUN_ID)"
+fi
+cat "$STDOUT_LOG"
+echo
+echo "This run: $RESOLVED_COUNT resolved -> $HTTPX_THIS_RUN live (see live_this_run.txt)"
+echo "Cumulative across all runs:"
+wc -l "$D"/*.txt 2>/dev/null || true
+
+# --- Fallback suggestions, based on how this run actually went ---
+SUBCOUNT=$([ -f "$D/subs.txt" ] && wc -l < "$D/subs.txt" || echo 0)
+if [ "$SUBCOUNT" -le 2 ]; then
+  hunt_recommend_offer \
+    "subfinder+assetfinder found only $SUBCOUNT subdomain(s) for $DOM -- that's thin for most domains." \
+    "amass (passive/active enum, digs into certificate transparency + more sources)" \
+    -- "$ROOT/modules/amass.sh" "$DOM" "$T"
+fi
+
+if [ -f "$D/httpx_full.txt" ] && command -v awk >/dev/null 2>&1; then
+  TOTAL=$(wc -l < "$D/httpx_full.txt")
+  BLOCKED=$(awk '{print $2}' "$D/httpx_full.txt" | grep -cE '^\[?(403|406)\]?$' || true)
+  if [ "$TOTAL" -gt 0 ] && [ "$BLOCKED" -gt 0 ] && [ "$((BLOCKED * 2))" -ge "$TOTAL" ]; then
+    SAMPLE_URL=$(head -n1 "$D/live.txt" 2>/dev/null || true)
+    hunt_recommend "Over half of probed hosts ($BLOCKED/$TOTAL) came back 403/406 -- this may be a WAF, not a dead endpoint." \
+      "wafw00f (identifies which WAF, if any)" \
+      "bash modules/wafw00f.sh ${SAMPLE_URL:-<url>} $T"
+  fi
+fi
+
+exit "$EXIT_CODE"

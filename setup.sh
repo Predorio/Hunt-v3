@@ -1,0 +1,187 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# setup.sh — V2 workspace init AND full dependency installation (Termux +
+# proot Debian). Earlier versions of this file only checked for deps and
+# told you the apt/pkg command to run yourself; this version actually
+# installs everything a fresh Termux needs, folded in from a separately
+# maintained prep script once its bugs got ironed out. Safe to re-run:
+# every install step below is guarded so it skips or no-ops on anything
+# already present instead of reinstalling or duplicating work.
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+export DEBIAN_FRONTEND=noninteractive
+
+log(){ printf '\n\033[1;32m[+] %s\033[0m\n' "$*"; }
+warn(){ printf '\n\033[1;33m[!] %s\033[0m\n' "$*"; }
+FAILED=()
+
+# ---- V2 workspace layout (unchanged) ----
+mkdir -p "$ROOT"/{config,core,modules,targets,runs,logs,reports,tests}
+mkdir -p "$ROOT"/private/sessions/metadata "$ROOT"/private/sessions/data
+chmod 700 "$ROOT"/private "$ROOT"/private/sessions "$ROOT"/private/sessions/metadata "$ROOT"/private/sessions/data
+
+[ -f "$ROOT/config/scope.txt" ] || cp "$ROOT/config/scope.txt.example" "$ROOT/config/scope.txt"
+
+termux-wake-lock 2>/dev/null || true
+
+log "Updating Termux"
+pkg update -y || true
+pkg upgrade -y -o Dpkg::Options::="--force-confnew" || true
+
+log "Base packages"
+# hydra/john/hashcat are NOT in this list -- Termux dropped them from its
+# repos years ago, and mixing an unknown package name into one `pkg
+# install` call makes apt abort the WHOLE transaction, installing NONE of
+# the listed packages, not just skip the bad one. hydra/john are built
+# from source further down instead; hashcat is skipped (see note there).
+# openssl-tool (not plain "openssl") is what actually provides the
+# `openssl` CLI binary this script's own dependency check looks for below.
+pkg install -y git curl wget golang python nodejs rust clang make \
+  tmux neovim nmap jq openssh termux-api proot-distro unzip zip \
+  dnsutils whois openssl-tool libffi libxml2 libxslt which net-tools \
+  android-tools autoconf automake libtool pkg-config libssh perl \
+  age fzf \
+  || FAILED+=("base packages")
+
+log "Go env"
+grep -q 'GOPATH' ~/.bashrc 2>/dev/null || cat >> ~/.bashrc << 'RC'
+export GOPATH=$HOME/go
+export PATH=$PATH:$GOPATH/bin
+export PATH=$PATH:$HOME/john/run
+alias deb='proot-distro login debian --shared-tmp'
+RC
+export GOPATH=$HOME/go; export PATH=$PATH:$GOPATH/bin
+
+goi(){ log "go install $1"; go install -v "$1" || FAILED+=("$1"); }
+goi github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+goi github.com/projectdiscovery/httpx/cmd/httpx@latest
+goi github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+goi github.com/projectdiscovery/katana/cmd/katana@latest
+goi github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+goi github.com/ffuf/ffuf/v2@latest
+goi github.com/lc/gau/v2/cmd/gau@latest
+goi github.com/tomnomnom/waybackurls@latest
+goi github.com/tomnomnom/assetfinder@latest
+goi github.com/tomnomnom/anew@latest
+goi github.com/tomnomnom/gf@latest
+goi github.com/tomnomnom/unfurl@latest
+goi github.com/hahwul/dalfox/v2@latest
+
+log "Python tools"
+# --break-system-packages: current Termux python marks itself
+# externally-managed (PEP 668); plain pip install fails outright without it.
+pip install --no-input --break-system-packages arjun sqlmap hashid || FAILED+=("pip tools")
+# Optional, slow to build (needs rust): pip install --break-system-packages mitmproxy
+
+log "gf patterns"
+[ -d ~/.gf ] || git clone https://github.com/1ndianl33t/Gf-Patterns ~/.gf || FAILED+=("gf patterns")
+
+log "Nuclei templates"
+nuclei -update-templates 2>/dev/null || true
+
+log "Hydra (source build -- not packaged for Termux)"
+if command -v hydra >/dev/null 2>&1; then
+  log "hydra already installed, skipping build"
+else
+  pkg install -y zlib libcrypt libiconv || FAILED+=("hydra deps")
+  if [ -d ~/thc-hydra/.git ]; then
+    (cd ~/thc-hydra && git pull) || true
+  else
+    git clone https://github.com/vanhauser-thc/thc-hydra ~/thc-hydra || true
+  fi
+  # --prefix is the actual fix: plain ./configure defaults to /usr/local,
+  # which Termux can't write to. $PREFIX is Termux's own env var for its
+  # real writable install location -- nothing to source or hardcode here.
+  ( cd ~/thc-hydra && ./configure --prefix="$PREFIX" && make -j2 && make install ) \
+    || { warn "hydra build failed -- check ~/thc-hydra build output above"; FAILED+=("hydra build"); }
+fi
+
+log "John the Ripper (source build -- not packaged for Termux)"
+if command -v john >/dev/null 2>&1 || [ -x ~/john/run/john ]; then
+  log "john already installed, skipping build"
+else
+  if [ -d ~/john/.git ]; then
+    (cd ~/john && git pull) || true
+  else
+    git clone https://github.com/openwall/john.git ~/john || true
+  fi
+  ( cd ~/john/src && ./configure && make -s clean && make -sj"$(nproc)" ) \
+    || { warn "john build failed -- check ~/john/src build output above"; FAILED+=("john build"); }
+fi
+
+# hashcat is intentionally NOT built here: it's GPU-oriented, and without
+# root there's no usable OpenCL/GPU backend on Android for it to target --
+# a Termux build would only ever run a slow CPU fallback. Run it inside
+# the Debian proot below, or on a separate machine, if you need it.
+
+log "Wordlists"
+mkdir -p ~/wordlists
+if [ "${WORDLISTS:-0}" = "1" ]; then
+  log "SecLists (large)"
+  git clone --depth 1 https://github.com/danielmiessler/SecLists ~/wordlists/SecLists || FAILED+=("SecLists")
+fi
+
+log "Debian proot"
+# Testing the actual condition (can we log in?) instead of grepping
+# `proot-distro list` output -- that text format differs between the
+# proot-distro version Termux's pkg ships and newer rewrites, so parsing
+# it is fragile. Also avoids the harmless but noisy "container 'debian'
+# already exists" error on reruns.
+if proot-distro login debian -- true 2>/dev/null; then
+  log "Debian proot already installed, skipping"
+else
+  proot-distro install debian || FAILED+=("proot-distro install")
+fi
+
+log "Provisioning Debian"
+proot-distro login debian -- bash -c '
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y && apt-get upgrade -y
+apt-get install -y ca-certificates curl wget git jq unzip nmap \
+  python3 python3-pip python3-venv build-essential default-jre-headless \
+  firefox-esr procps net-tools dnsutils
+mkdir -p /opt/caido /root/hunt
+# Caido CLI (arm64). Get the latest release info from caido.download, not GitHub releases.
+VER=$(curl -sL https://caido.download/releases/latest | jq -r ".version")
+URL=$(curl -sL https://caido.download/releases/latest \
+  | jq -r ".links[] | select(.kind==\"cli\" and .os==\"linux\" and .arch==\"aarch64\") | .link")
+if [ -n "$URL" ] && [ "$URL" != "null" ]; then
+  curl -L "$URL" -o /tmp/caido.tar.gz && tar -xzf /tmp/caido.tar.gz -C /opt/caido
+  chmod +x /opt/caido/caido-cli 2>/dev/null
+  ln -sf /opt/caido/caido-cli /usr/local/bin/caido-cli
+else
+  echo "Caido URL not found automatically."
+  echo "Check manually: curl -sL https://caido.download/releases/latest | head -c 600"
+  echo "Or download the linux-aarch64 CLI from caido.io/download into /opt/caido"
+fi
+' || FAILED+=("debian provisioning")
+
+echo "Checking core dependencies..."
+missing=()
+for c in bash age openssl tmux git curl jq python3; do
+  command -v "$c" >/dev/null 2>&1 || missing+=("$c")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+  echo "Still missing: ${missing[*]} -- install attempted above but didn't take."
+  echo "Try manually: pkg install -y ${missing[*]}"
+else
+  echo "All core dependencies present."
+fi
+
+echo "Checking optional dependencies..."
+if command -v fzf >/dev/null 2>&1; then
+  echo "fzf found -- recon.sh's interactive nuclei template-category picker is available."
+else
+  echo "fzf not found -- recon.sh will just use the default -severity filter for nuclei."
+fi
+
+log "Done"
+[ ${#FAILED[@]} -gt 0 ] && printf 'Failed: %s\n' "${FAILED[@]}"
+echo
+echo "V2 workspace ready at: $ROOT"
+echo "Next: edit config/scope.txt with your program's real written scope"
+echo "      before running any module against a real target."
+echo
+echo "Run: source ~/.bashrc"
+echo "Enter Debian: deb"
+echo "Start Caido (inside deb): caido-cli --listen 127.0.0.1:8080"
+echo "hydra/john are native Termux now -- just run: hydra -h / john"

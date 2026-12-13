@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# update.sh — one-pass maintenance across every way a tool in this toolkit
+# might have been installed: pkg/apt, your original ~/update.sh, Go
+# binaries, nuclei templates, git-cloned repos (XSStrike, sqlmap, etc.),
+# and the wpscan gem. Each section is independent and soft-fails -- one
+# tool being missing or erroring doesn't stop the rest from running.
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+HUNT_ROOT="$ROOT"
+source "$ROOT/core/common.sh"
+source "$ROOT/core/logging.sh"
+
+hunt_log_init "$ROOT/logs/update-$(date -u +%Y%m%dT%H%M%SZ).log"
+FAILED=()
+
+run_section() {
+  local name="$1"; shift
+  hunt_info "== $name =="
+  if "$@" 2>&1 | tee -a "$HUNT_LOG_FILE"; then
+    hunt_log "$name: done"
+  else
+    hunt_warn "$name: reported a problem -- see above"
+    FAILED+=("$name")
+  fi
+}
+
+# --- 1. Base system (pkg on Termux, apt on Debian/Ubuntu) ---
+section_system() {
+  if command -v pkg >/dev/null 2>&1; then
+    pkg update -y && pkg upgrade -y
+  elif command -v apt >/dev/null 2>&1; then
+    sudo apt update -y && sudo apt upgrade -y
+  else
+    echo "Neither pkg nor apt found -- skipping base system upgrade."
+  fi
+}
+
+# --- 2. Your original maintenance script, if you still keep one ---
+section_original() {
+  local original="${HUNT_ORIGINAL_UPDATE:-$HOME/update.sh}"
+  if [ -f "$original" ]; then
+    bash "$original"
+  else
+    echo "No original update script at $original (set HUNT_ORIGINAL_UPDATE if it's elsewhere) -- skipping."
+  fi
+}
+
+# --- 3. Go-installed recon tools (subfinder, httpx, nuclei, katana, etc.) ---
+section_go_tools() {
+  if ! command -v go >/dev/null 2>&1; then
+    echo "go not found -- skipping Go-tool reinstalls."
+    return 0
+  fi
+  local tools=(
+    "github.com/projectdiscovery/subfinder/v2/cmd/subfinder"
+    "github.com/projectdiscovery/httpx/cmd/httpx"
+    "github.com/projectdiscovery/nuclei/v3/cmd/nuclei"
+    "github.com/projectdiscovery/katana/cmd/katana"
+    "github.com/projectdiscovery/dnsx/cmd/dnsx"
+    "github.com/tomnomnom/assetfinder"
+    "github.com/lc/gau/v2/cmd/gau"
+    "github.com/tomnomnom/gf"
+    "github.com/tomnomnom/anew"
+  )
+  local ok=0 fail=0
+  for t in "${tools[@]}"; do
+    echo "go install -v $t@latest"
+    if go install -v "${t}@latest" 2>&1; then
+      ok=$((ok+1))
+    else
+      fail=$((fail+1))
+      echo "  (failed -- you may not have this one installed; safe to ignore if so)"
+    fi
+  done
+  echo "Go tools: $ok updated, $fail skipped/failed"
+}
+
+# --- 4. Nuclei templates (separate from the nuclei binary, goes stale fast) ---
+section_nuclei_templates() {
+  if command -v nuclei >/dev/null 2>&1; then
+    nuclei -update-templates
+  else
+    echo "nuclei not found -- skipping template update."
+  fi
+}
+
+# --- 5. git-cloned tools, from config/update-targets.txt ---
+section_git_repos() {
+  local list="$ROOT/config/update-targets.txt"
+  if [ ! -f "$list" ]; then
+    echo "No $list -- nothing to do."
+    return 0
+  fi
+  local line dir
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ -z "$line" ] && continue
+    dir="${line/#\~/$HOME}"
+    if [ ! -d "$dir/.git" ]; then
+      echo "Skipping $dir (not a git repo or doesn't exist)"
+      continue
+    fi
+    echo "-- $dir --"
+    (cd "$dir" && git pull) || { echo "  git pull failed in $dir"; continue; }
+    if [ -f "$dir/requirements.txt" ] && command -v pip >/dev/null 2>&1; then
+      pip install -r "$dir/requirements.txt" --upgrade --break-system-packages \
+        || echo "  pip upgrade failed in $dir"
+    fi
+  done < "$list"
+}
+
+# --- 6. Ruby gem tools (wpscan) ---
+section_gems() {
+  if command -v gem >/dev/null 2>&1; then
+    if gem list -i wpscan >/dev/null 2>&1; then
+      gem update wpscan
+    else
+      echo "wpscan gem not installed -- skipping."
+    fi
+  else
+    echo "gem not found -- skipping."
+  fi
+}
+
+run_section "Base system (pkg/apt)"       section_system
+run_section "Original update.sh"          section_original
+run_section "Go-installed recon tools"    section_go_tools
+run_section "Nuclei templates"            section_nuclei_templates
+run_section "Git-cloned tools (config/update-targets.txt)" section_git_repos
+run_section "Ruby gems (wpscan)"          section_gems
+
+echo
+if [ "${#FAILED[@]}" -eq 0 ]; then
+  hunt_info "All sections completed without reported errors."
+else
+  hunt_warn "Sections that reported a problem: ${FAILED[*]} -- see $HUNT_LOG_FILE"
+fi
+echo "Add more git-cloned tools to update next time: $ROOT/config/update-targets.txt"

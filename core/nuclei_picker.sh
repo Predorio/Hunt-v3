@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# core/nuclei_picker.sh — interactive nuclei template-category picker.
+#
+# Sourced by modules that run nuclei (currently recon.sh). Never executed
+# directly, and never the only path through a module -- callers must treat
+# a non-zero return as "fall back to the existing severity-based default",
+# not as a fatal error. This is a convenience layer on top of the fixed
+# -severity filter, not a replacement for it: an operator who doesn't have
+# fzf installed, isn't at an interactive terminal, or just presses ESC gets
+# the exact same behavior this module had before the picker existed.
+#
+# Depends on: core/common.sh (hunt_info/hunt_warn) already sourced by the
+# caller. Does not source it itself, to avoid double-sourcing guards.
+
+# nuclei_template_picker
+# Looks for category subdirectories under $NUCLEI_TEMPLATES_DIR (default
+# $HOME/nuclei-templates), lets the operator multi-select some via fzf,
+# and on success sets the global array NUCLEI_TEMPLATE_ARGS to the matching
+# "-t <path>" pairs. Returns 1 (without touching NUCLEI_TEMPLATE_ARGS'
+# caller-side meaning) on anything short of a real selection: missing
+# fzf, missing templates dir, no categories found, ESC, or an empty pick.
+nuclei_template_picker() {
+  if ! command -v fzf >/dev/null 2>&1; then
+    hunt_warn "fzf not installed -- skipping template picker, using default severity filter. (pkg install fzf)"
+    return 1
+  fi
+
+  if [ ! -t 0 ]; then
+    hunt_warn "Not an interactive terminal -- skipping template picker, using default severity filter."
+    return 1
+  fi
+
+  local templates_dir="${NUCLEI_TEMPLATES_DIR:-$HOME/nuclei-templates}"
+  if [ ! -d "$templates_dir" ]; then
+    hunt_warn "NUCLEI_TEMPLATES_DIR not found at '$templates_dir' -- skipping template picker. Set NUCLEI_TEMPLATES_DIR in config/settings.conf if your templates live elsewhere."
+    return 1
+  fi
+
+  # Portable directory listing -- no -printf/-exec reliance, since Termux's
+  # toybox/busybox find does not reliably support GNU find extensions.
+  local entries=() d
+  for d in "$templates_dir"/*/; do
+    [ -d "$d" ] || continue
+    entries+=("$(basename "$d")")
+  done
+
+  if [ "${#entries[@]}" -eq 0 ]; then
+    hunt_warn "No category subdirectories found under $templates_dir -- skipping template picker."
+    return 1
+  fi
+
+  # The command substitution is the condition of an if, not a bare
+  # assignment -- under 'set -e' (every caller runs with it), a bare
+  # 'choice=$(...)' with a non-zero fzf exit (ESC = 130, no-match = 1)
+  # would abort the whole calling script instead of just this function.
+  local choice=""
+  if ! choice="$(printf '%s\n' "${entries[@]}" | sort | fzf \
+        --multi \
+        --prompt="nuclei templates> " \
+        --header="TAB to select one or more categories, ENTER to confirm, ESC to use default severity filter instead" \
+      )"; then
+    hunt_info "Template picker cancelled -- using default severity filter."
+    return 1
+  fi
+
+  if [ -z "$choice" ]; then
+    hunt_info "No categories selected -- using default severity filter."
+    return 1
+  fi
+
+  NUCLEI_TEMPLATE_ARGS=()
+  local line
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    NUCLEI_TEMPLATE_ARGS+=(-t "$templates_dir/$line")
+  done <<< "$choice"
+
+  if [ "${#NUCLEI_TEMPLATE_ARGS[@]}" -eq 0 ]; then
+    hunt_info "No categories selected -- using default severity filter."
+    return 1
+  fi
+
+  hunt_info "Selected nuclei categories: $(printf '%s\n' "$choice" | tr '\n' ' ')"
+  return 0
+}

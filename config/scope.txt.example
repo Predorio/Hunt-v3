@@ -1,0 +1,18 @@
+# Hunt Toolkit V2 — scope allowlist
+#
+# Replace everything below with the ACTUAL written scope of the program
+# you are testing under. One host or pattern per line. Lines starting
+# with # are comments. Blank lines are ignored.
+#
+# Exact host (authorizes ONLY this literal host, no subdomains):
+#   app.example.com
+#
+# Wildcard (authorizes subdomains of example.com, e.g. api.example.com,
+# a.b.example.com -- it does NOT also authorize the bare "example.com"
+# unless that is listed separately on its own line):
+#   *.example.com
+#
+# --- Examples below are placeholders. Delete them and add your real
+# --- program's scope before running anything against a real target.
+app.example.com
+*.staging.example.com
