@@ -55,7 +55,7 @@ modules/
   wafw00f.sh      -- WAF identification
   corsy.sh        -- CORS misconfiguration check
   commix.sh       -- OS command injection (disabled-by-default-equivalent: gated, not a sqlmap substitute)
-  tplmap.sh       -- SSTI (template injection) detection; detection only, no --os-shell automation
+  sstimap.sh      -- SSTI (template injection) detection, via SSTImap (NOT the abandoned, Python-2-only tplmap); detection only, no --os-shell/-i automation
 targets/<label>/      -- per-target working files (recon output, loot, etc.)
 runs/<label>/<run-id>/<stage>/   -- per-run isolated output + success/failure status
 private/sessions/     -- age-encrypted cookies/tokens (never plaintext)
@@ -81,9 +81,12 @@ tests/                -- automated test suite (see below)
    tools (subfinder/httpx/nuclei/katana/dnsx/assetfinder/gau/gf/anew/
    ffuf/dalfox/waybackurls/unfurl), arjun/sqlmap/hashid via pip, gf
    patterns, nuclei templates, hydra and john built from source (not
-   packaged for Termux), XSStrike/commix/tplmap git-cloned for their
+   packaged for Termux), XSStrike/commix/SSTImap git-cloned for their
    respective modules (none of the three has a real pip/pkg install —
-   see the note on commix below if you're wondering why), a Debian
+   see the note on commix below if you're wondering why; SSTImap is
+   used instead of the original tplmap, which is explicitly unmaintained
+   and Python-2-only — its pinned dependencies don't even build on
+   current Python at all, not just a pip quirk), a Debian
    proot with Caido's CLI and Metasploit Framework (via rapid7's own
    nightly-installer script — this one's a large download, do it on
    Wi-Fi), and a `~/wordlists` directory (set `WORDLISTS=1 bash setup.sh`
@@ -251,13 +254,17 @@ Caido confirmed working inside the proot on a real device. An earlier
 actual binary name, `caido-cli` — worth remembering if you ever see the
 same symptom again before assuming something's actually broken.
 
-Metasploit's launch (`msfconsole`, inside `deb`) hasn't been confirmed
-working on-device yet — if you hit an issue there, capture the exact
-error output before assuming it's the same kind of simple mistake;
-`setup.sh` prints the installed Caido binary's `file(1)` output as a
-diagnostic during provisioning, which was never actually needed for
-this particular issue but stays in case a real binary-compatibility
-problem shows up with something else later.
+Metasploit's *installer* failed on a real device with `the 'gpg' command
+is required but was not found` — the minimal Debian proot image doesn't
+include `gnupg`, which rapid7's installer needs to add their signing
+key. `setup.sh` now installs `gnupg` alongside the other base packages
+before running it. Whether `msfconsole` actually launches cleanly after
+that hasn't been separately confirmed yet — if you hit a different
+issue there, capture the exact error output rather than assuming it's
+the same fix. `setup.sh` prints the installed Caido binary's `file(1)`
+output as a diagnostic during provisioning, which was never actually
+needed for Caido's own issue but stays in case a real binary-
+compatibility problem shows up with something else later.
 
 Why hydra/john aren't in here: they build and run fine natively in
 Termux once configured with the right install prefix (`./configure

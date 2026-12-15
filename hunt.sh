@@ -153,14 +153,14 @@ commix_menu() {
   fi
 }
 
-tplmap_menu() {
+sstimap_menu() {
   read -r -p "Target label: " t
   read -r -p "URL file [default: targets/<label>/recon/urls.txt]: " uf
   read -r -p "Use saved auth session? (y/n): " a
   if [ "$a" = "y" ]; then
-    bash "$ROOT/modules/tplmap.sh" "$t" "$uf" --auth
+    bash "$ROOT/modules/sstimap.sh" "$t" "$uf" --auth
   else
-    bash "$ROOT/modules/tplmap.sh" "$t" "$uf"
+    bash "$ROOT/modules/sstimap.sh" "$t" "$uf"
   fi
 }
 
@@ -280,7 +280,7 @@ while true; do
   printf "${C_CYAN}%s${C_RESET}\n" "18. WAF fingerprinting (wafw00f)"
   printf "${C_CYAN}%s${C_RESET}\n" "19. CORS misconfig check (Corsy)"
   printf "${C_CYAN}%s${C_RESET}\n" "20. Command injection testing (commix)"
-  printf "${C_CYAN}%s${C_RESET}\n" "21. SSTI testing (tplmap)"
+  printf "${C_CYAN}%s${C_RESET}\n" "21. SSTI testing (SSTImap)"
   printf "${C_BOLD}%s${C_RESET}\n" " 0. Exit"
   read -r -p "$(printf "${C_MAGENTA}>${C_RESET} ")" choice
   case "$choice" in
@@ -304,7 +304,7 @@ while true; do
     18) wafw00f_menu ;;
     19) corsy_menu ;;
     20) commix_menu ;;
-    21) tplmap_menu ;;
+    21) sstimap_menu ;;
     0) exit 0 ;;
     *) printf "${C_RED}Invalid choice.${C_RESET}\n" ;;
   esac

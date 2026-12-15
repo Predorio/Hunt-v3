@@ -134,14 +134,19 @@ else
   git clone https://github.com/commixproject/commix ~/commix || true
 fi
 
-log "tplmap (modules/tplmap.sh's external dependency)"
-if [ -f ~/tplmap/tplmap.py ]; then
-  log "tplmap already present, skipping"
+log "SSTImap (modules/sstimap.sh's external dependency)"
+# NOT the original tplmap (epinna/tplmap): that project is explicitly
+# unmaintained and Python-2-only (its own README says so), and its pinned
+# requirements.txt (wsgiref==0.1.2, etc.) cannot build on current Python
+# at all. SSTImap is the actively maintained, Python-3-compatible
+# successor, same author lineage, same basic -u <url> usage.
+if [ -f ~/SSTImap/sstimap.py ]; then
+  log "SSTImap already present, skipping"
 else
-  git clone https://github.com/epinna/tplmap ~/tplmap || true
-  if [ -f ~/tplmap/requirements.txt ]; then
-    pip install --no-input --break-system-packages -r ~/tplmap/requirements.txt \
-      || { warn "tplmap pip deps failed"; FAILED+=("tplmap deps"); }
+  git clone https://github.com/vladko312/SSTImap ~/SSTImap || true
+  if [ -f ~/SSTImap/requirements.txt ]; then
+    pip install --no-input --break-system-packages -r ~/SSTImap/requirements.txt \
+      || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
   fi
 fi
 
@@ -170,7 +175,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y && apt-get upgrade -y
 apt-get install -y ca-certificates curl wget git jq unzip nmap \
   python3 python3-pip python3-venv build-essential default-jre-headless \
-  firefox-esr procps net-tools dnsutils
+  firefox-esr procps net-tools dnsutils gnupg
 mkdir -p /opt/caido /root/hunt
 # Caido CLI (arm64). Get the latest release info from caido.download, not GitHub releases.
 VER=$(curl -sL https://caido.download/releases/latest | jq -r ".version")
