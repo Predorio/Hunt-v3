@@ -153,6 +153,17 @@ commix_menu() {
   fi
 }
 
+tplmap_menu() {
+  read -r -p "Target label: " t
+  read -r -p "URL file [default: targets/<label>/recon/urls.txt]: " uf
+  read -r -p "Use saved auth session? (y/n): " a
+  if [ "$a" = "y" ]; then
+    bash "$ROOT/modules/tplmap.sh" "$t" "$uf" --auth
+  else
+    bash "$ROOT/modules/tplmap.sh" "$t" "$uf"
+  fi
+}
+
 curl_menu() {
   read -r -p "Target label: " t
   read -r -p "Use saved auth session? (y/n): " a
@@ -218,36 +229,60 @@ stop_menu() {
   fi
 }
 
+# --- colors (only used if the terminal actually supports them) ---
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  C_RESET='\033[0m'; C_BOLD='\033[1m'
+  C_RED='\033[1;31m'; C_GREEN='\033[1;32m'; C_YELLOW='\033[1;33m'
+  C_CYAN='\033[1;36m'; C_MAGENTA='\033[1;35m'; C_DIM='\033[2m'
+else
+  C_RESET=''; C_BOLD=''; C_RED=''; C_GREEN=''; C_YELLOW=''
+  C_CYAN=''; C_MAGENTA=''; C_DIM=''
+fi
+
+print_banner() {
+  printf "${C_MAGENTA}"
+  cat <<'LOGO'
+  █ █  █ █  █  █  ███
+  █ █  █ █  ██ █   █
+  ███  █ █  █ ██   █
+  █ █  █ █  █  █   █
+  █ █  ███  █  █   █
+LOGO
+  printf "${C_RESET}${C_CYAN}${C_BOLD}            TOOLKIT V2${C_RESET}\n"
+  printf "${C_DIM}   mobile bug bounty / pentest -- Termux + Debian proot${C_RESET}\n"
+}
+
 while true; do
   echo
-  echo "HUNT TOOLKIT V2"
-  echo "--------------------------------"
-  if [ -f "$ROOT/STOP" ]; then echo "  *** STOP SWITCH IS ACTIVE ***"; fi
-  cat <<'MENU'
-1. Target workspace
-2. Session manager
-3. Reconnaissance
-4. Authorized scanning
-5. SQL injection testing
-6. Offline hash analysis
-7. Evidence and reports
-8. View run history
-9. STOP / emergency halt
-10. XSS testing (XSStrike)
-11. WordPress scanning (WPScan)
-12. Ad-hoc HTTP requests (curl)
---- fallbacks / gap-fill tools ---
-13. Subdomain enum fallback (amass)
-14. Port-scan fallback (naabu)
-15. Deeper fingerprinting (whatweb/nikto)
-16. TLS/SSL check (testssl.sh/sslscan)
-17. XSS second opinion (dalfox)
-18. WAF fingerprinting (wafw00f)
-19. CORS misconfig check (Corsy)
-20. Command injection testing (commix)
-0. Exit
-MENU
-  read -r -p "> " choice
+  print_banner
+  echo
+  if [ -f "$ROOT/STOP" ]; then
+    printf "${C_RED}${C_BOLD}  *** STOP SWITCH IS ACTIVE ***${C_RESET}\n"
+  fi
+  printf "${C_GREEN}%s${C_RESET}\n" " 1. Target workspace"
+  printf "${C_GREEN}%s${C_RESET}\n" " 2. Session manager"
+  printf "${C_GREEN}%s${C_RESET}\n" " 3. Reconnaissance"
+  printf "${C_GREEN}%s${C_RESET}\n" " 4. Authorized scanning"
+  printf "${C_GREEN}%s${C_RESET}\n" " 5. SQL injection testing"
+  printf "${C_GREEN}%s${C_RESET}\n" " 6. Offline hash analysis"
+  printf "${C_GREEN}%s${C_RESET}\n" " 7. Evidence and reports"
+  printf "${C_GREEN}%s${C_RESET}\n" " 8. View run history"
+  printf "${C_RED}%s${C_RESET}\n"   " 9. STOP / emergency halt"
+  printf "${C_GREEN}%s${C_RESET}\n" "10. XSS testing (XSStrike)"
+  printf "${C_GREEN}%s${C_RESET}\n" "11. WordPress scanning (WPScan)"
+  printf "${C_GREEN}%s${C_RESET}\n" "12. Ad-hoc HTTP requests (curl)"
+  printf "${C_YELLOW}${C_DIM}%s${C_RESET}\n" "--- fallbacks / gap-fill tools ---"
+  printf "${C_CYAN}%s${C_RESET}\n" "13. Subdomain enum fallback (amass)"
+  printf "${C_CYAN}%s${C_RESET}\n" "14. Port-scan fallback (naabu)"
+  printf "${C_CYAN}%s${C_RESET}\n" "15. Deeper fingerprinting (whatweb/nikto)"
+  printf "${C_CYAN}%s${C_RESET}\n" "16. TLS/SSL check (testssl.sh/sslscan)"
+  printf "${C_CYAN}%s${C_RESET}\n" "17. XSS second opinion (dalfox)"
+  printf "${C_CYAN}%s${C_RESET}\n" "18. WAF fingerprinting (wafw00f)"
+  printf "${C_CYAN}%s${C_RESET}\n" "19. CORS misconfig check (Corsy)"
+  printf "${C_CYAN}%s${C_RESET}\n" "20. Command injection testing (commix)"
+  printf "${C_CYAN}%s${C_RESET}\n" "21. SSTI testing (tplmap)"
+  printf "${C_BOLD}%s${C_RESET}\n" " 0. Exit"
+  read -r -p "$(printf "${C_MAGENTA}>${C_RESET} ")" choice
   case "$choice" in
     1) workspace_menu ;;
     2) session_menu ;;
@@ -269,7 +304,8 @@ MENU
     18) wafw00f_menu ;;
     19) corsy_menu ;;
     20) commix_menu ;;
+    21) tplmap_menu ;;
     0) exit 0 ;;
-    *) echo "Invalid choice." ;;
+    *) printf "${C_RED}Invalid choice.${C_RESET}\n" ;;
   esac
 done

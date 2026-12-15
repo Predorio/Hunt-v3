@@ -16,7 +16,22 @@ source "$ROOT/core/logging.sh"
 source "$ROOT/core/runner.sh"
 
 hunt_stop_check
-hunt_require_cmd commix
+
+# --- locate commix (never bundled; you supply it) ---
+# The real commixproject/commix tool has no official pip package or binary
+# install -- it's git-clone-and-run-as-a-python-script, same as XSStrike.
+# (A PyPI package named "commix" does exist, but it's an unrelated,
+# unofficial, near-empty wrapper from a different author -- installing it
+# would silently give you a fake, so this never relies on `pip install
+# commix` or a bare `commix` command on PATH.)
+COMMIX_PATH="${COMMIX_PATH:-}"
+if [ -z "$COMMIX_PATH" ]; then
+  for cand in "$HOME/commix/commix.py" "$HOME/tools/commix/commix.py" "$ROOT/third_party/commix/commix.py"; do
+    [ -f "$cand" ] && COMMIX_PATH="$cand" && break
+  done
+fi
+[ -z "$COMMIX_PATH" ] && hunt_fatal "commix not found. Clone it yourself (git clone https://github.com/commixproject/commix) and either place it at \$HOME/commix/commix.py or set: export COMMIX_PATH=/path/to/commix.py"
+hunt_require_cmd python3
 
 ARGS=(); AUTHFLAG=0
 for a in "$@"; do
@@ -64,6 +79,7 @@ fi
 echo "=============================================="
 echo " Target:    $T"
 echo " URL file:  $URLFILE ($COUNT URLs, all re-verified against scope allowlist)"
+echo " commix:    $COMMIX_PATH"
 echo " Output:    $OUT"
 echo "=============================================="
 echo "commix actively sends command-injection payloads, including ones that"
@@ -80,7 +96,7 @@ while IFS= read -r URL; do
   read -r -p "Test this URL? (y/n/stop): " go
   [ "$go" = "stop" ] && { echo "Stopped by user."; break; }
   [ "$go" != "y" ] && continue
-  commix --url="$URL" --batch "${COOKIEFLAG[@]}" \
+  python3 "$COMMIX_PATH" --url="$URL" --batch "${COOKIEFLAG[@]}" \
     --output-dir="$OUT" | tee -a "$OUT/run_log.txt" || EXIT_CODE=$?
 done < "$URLFILE"
 unset COOKIEFLAG

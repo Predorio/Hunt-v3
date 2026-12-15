@@ -113,6 +113,38 @@ fi
 # a Termux build would only ever run a slow CPU fallback. Run it inside
 # the Debian proot below, or on a separate machine, if you need it.
 
+log "XSStrike (modules/xsstrike.sh's external dependency)"
+if [ -f ~/XSStrike/xsstrike.py ]; then
+  log "XSStrike already present, skipping"
+else
+  git clone https://github.com/s0md3v/XSStrike ~/XSStrike || true
+  if [ -f ~/XSStrike/requirements.txt ]; then
+    pip install --no-input --break-system-packages -r ~/XSStrike/requirements.txt \
+      || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
+  fi
+fi
+
+log "commix (modules/commix.sh's external dependency)"
+# NOT via pip: the real commixproject/commix has no official pip package --
+# the "commix" name on PyPI is an unrelated, unofficial, near-empty wrapper
+# from a different author. Git clone is the only legitimate install path.
+if [ -f ~/commix/commix.py ]; then
+  log "commix already present, skipping"
+else
+  git clone https://github.com/commixproject/commix ~/commix || true
+fi
+
+log "tplmap (modules/tplmap.sh's external dependency)"
+if [ -f ~/tplmap/tplmap.py ]; then
+  log "tplmap already present, skipping"
+else
+  git clone https://github.com/epinna/tplmap ~/tplmap || true
+  if [ -f ~/tplmap/requirements.txt ]; then
+    pip install --no-input --break-system-packages -r ~/tplmap/requirements.txt \
+      || { warn "tplmap pip deps failed"; FAILED+=("tplmap deps"); }
+  fi
+fi
+
 log "Wordlists"
 mkdir -p ~/wordlists
 if [ "${WORDLISTS:-0}" = "1" ]; then
@@ -148,10 +180,29 @@ if [ -n "$URL" ] && [ "$URL" != "null" ]; then
   curl -L "$URL" -o /tmp/caido.tar.gz && tar -xzf /tmp/caido.tar.gz -C /opt/caido
   chmod +x /opt/caido/caido-cli 2>/dev/null
   ln -sf /opt/caido/caido-cli /usr/local/bin/caido-cli
+  # Diagnostic only -- NOT a fix for "Caido not launching". If it still
+  # will not run, the actual runtime error (missing shared lib, proot
+  # syscall rejection, etc.) is what is needed to debug it properly;
+  # this just surfaces what got installed so that error is easier to read.
+  echo "--- Caido CLI binary check ---"
+  file /opt/caido/caido-cli 2>&1 || echo "file(1) not available to check binary type"
+  ls -la /opt/caido/
 else
   echo "Caido URL not found automatically."
   echo "Check manually: curl -sL https://caido.download/releases/latest | head -c 600"
   echo "Or download the linux-aarch64 CLI from caido.io/download into /opt/caido"
+fi
+
+# Metasploit Framework -- official rapid7 nightly-installer one-liner.
+# This is a large install (framework + Ruby gems), expect it to take a
+# while on mobile data; run this on Wi-Fi.
+if command -v msfconsole >/dev/null 2>&1; then
+  echo "metasploit already installed, skipping"
+else
+  curl -sL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o /tmp/msfinstall \
+    && chmod +x /tmp/msfinstall \
+    && /tmp/msfinstall \
+    || echo "metasploit install failed -- see output above"
 fi
 ' || FAILED+=("debian provisioning")
 

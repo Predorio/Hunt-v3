@@ -55,6 +55,7 @@ modules/
   wafw00f.sh      -- WAF identification
   corsy.sh        -- CORS misconfiguration check
   commix.sh       -- OS command injection (disabled-by-default-equivalent: gated, not a sqlmap substitute)
+  tplmap.sh       -- SSTI (template injection) detection; detection only, no --os-shell automation
 targets/<label>/      -- per-target working files (recon output, loot, etc.)
 runs/<label>/<run-id>/<stage>/   -- per-run isolated output + success/failure status
 private/sessions/     -- age-encrypted cookies/tokens (never plaintext)
@@ -80,13 +81,26 @@ tests/                -- automated test suite (see below)
    tools (subfinder/httpx/nuclei/katana/dnsx/assetfinder/gau/gf/anew/
    ffuf/dalfox/waybackurls/unfurl), arjun/sqlmap/hashid via pip, gf
    patterns, nuclei templates, hydra and john built from source (not
-   packaged for Termux), a Debian proot with Caido's CLI, and a
-   `~/wordlists` directory (set `WORDLISTS=1 bash setup.sh` to also pull
-   the full SecLists clone, which is large). It's safe to re-run: every
-   step is guarded to skip or no-op on anything already installed rather
-   than reinstalling or duplicating work. hashcat is intentionally not
-   built — no root means no real GPU backend on Android, so run it
-   inside the Debian proot or on another machine instead.
+   packaged for Termux), XSStrike/commix/tplmap git-cloned for their
+   respective modules (none of the three has a real pip/pkg install —
+   see the note on commix below if you're wondering why), a Debian
+   proot with Caido's CLI and Metasploit Framework (via rapid7's own
+   nightly-installer script — this one's a large download, do it on
+   Wi-Fi), and a `~/wordlists` directory (set `WORDLISTS=1 bash setup.sh`
+   to also pull the full SecLists clone, which is large). It's safe to
+   re-run: every step is guarded to skip or no-op on anything already
+   installed rather than reinstalling or duplicating work. hashcat is
+   intentionally not built — no root means no real GPU backend on
+   Android, so run it inside the Debian proot or on another machine
+   instead.
+
+   A real bug worth knowing about if you ever touch `modules/commix.sh`:
+   the actual commixproject/commix tool has no official pip package or
+   binary install at all — it's git-clone-and-run-as-a-script, same as
+   XSStrike. A package literally named `commix` *does* exist on PyPI,
+   but it's an unrelated, unofficial, near-empty wrapper from a
+   different author — `pip install commix` does not get you the real
+   tool. `setup.sh` only ever git-clones it for exactly this reason.
 3. **Set your real scope:**
    ```bash
    nano config/scope.txt
@@ -209,17 +223,20 @@ GUI app) and anything else that wants a fuller glibc Linux environment
 than Termux's bionic-libc userspace provides.
 
 What's in there after `setup.sh` runs: `nmap`, `python3`, `git`,
-`build-essential`, `firefox-esr`, and Caido's CLI at `/usr/local/bin/
+`build-essential`, `firefox-esr`, Caido's CLI at `/usr/local/bin/
 caido-cli` (fetched from `caido.download`'s own release API — if that
 step failed silently during setup, see the fallback instructions it
 printed, or check manually with `curl -sL https://caido.download/
-releases/latest`).
+releases/latest`), and Metasploit Framework (via rapid7's own official
+nightly-installer script, not a distro package — this is a large
+install, do it on Wi-Fi).
 
-Entering it and starting Caido:
+Entering it and starting things:
 
 ```bash
 deb                                         # alias for: proot-distro login debian --shared-tmp
 caido-cli --listen 127.0.0.1:8080
+msfconsole
 ```
 
 Then, in Firefox (inside the proot, since that's where `firefox-esr`
@@ -228,6 +245,19 @@ extension and point it at `127.0.0.1:8080`. Don't rely on Android's
 system-wide Wi-Fi proxy setting for this — it's not reliably honored by
 every Firefox build, which is exactly why FoxyProxy is the documented
 path here rather than the OS-level proxy toggle.
+
+Caido confirmed working inside the proot on a real device. An earlier
+"won't launch" report turned out to be running `caido` instead of the
+actual binary name, `caido-cli` — worth remembering if you ever see the
+same symptom again before assuming something's actually broken.
+
+Metasploit's launch (`msfconsole`, inside `deb`) hasn't been confirmed
+working on-device yet — if you hit an issue there, capture the exact
+error output before assuming it's the same kind of simple mistake;
+`setup.sh` prints the installed Caido binary's `file(1)` output as a
+diagnostic during provisioning, which was never actually needed for
+this particular issue but stays in case a real binary-compatibility
+problem shows up with something else later.
 
 Why hydra/john aren't in here: they build and run fine natively in
 Termux once configured with the right install prefix (`./configure
