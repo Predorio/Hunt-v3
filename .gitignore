@@ -15,3 +15,6 @@ private/sessions/data/*
 Thumbs.db
 *.swp
 *~
+
+# runtime safety-state file -- must never ship in the repo
+STOP
