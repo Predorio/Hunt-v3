@@ -250,6 +250,8 @@ print_banner() {
 LOGO
   printf "${C_RESET}${C_CYAN}${C_BOLD}            TOOLKIT V2${C_RESET}\n"
   printf "${C_DIM}   mobile bug bounty / pentest -- Termux + Debian proot${C_RESET}\n"
+  printf "${C_YELLOW}   Caido/Metasploit: deb, then caido-cli / msfconsole${C_RESET}\n"
+  printf "${C_DIM}   by Idorenyin Bassey -- github.com/idorenyinbassey/mobile-pentest-toolkit${C_RESET}\n"
 }
 
 while true; do

@@ -81,12 +81,15 @@ tests/                -- automated test suite (see below)
    tools (subfinder/httpx/nuclei/katana/dnsx/assetfinder/gau/gf/anew/
    ffuf/dalfox/waybackurls/unfurl), arjun/sqlmap/hashid via pip, gf
    patterns, nuclei templates, hydra and john built from source (not
-   packaged for Termux), XSStrike/commix/SSTImap git-cloned for their
-   respective modules (none of the three has a real pip/pkg install —
-   see the note on commix below if you're wondering why; SSTImap is
-   used instead of the original tplmap, which is explicitly unmaintained
-   and Python-2-only — its pinned dependencies don't even build on
-   current Python at all, not just a pip quirk), a Debian
+   packaged for Termux), XSStrike/commix/SSTImap/whatweb/nikto/testssl.sh
+   git-cloned for their respective modules (none of these has a real
+   pip/pkg install — see the note on commix below if you're wondering
+   why; SSTImap is used instead of the original tplmap, which is
+   explicitly unmaintained and Python-2-only — its pinned dependencies
+   don't even build on current Python at all, not just a pip quirk),
+   `naabu`/`amass` via `go install` alongside the recon tools, `sslscan`
+   and `wafw00f` via genuine Termux/PyPI packages (confirmed, unlike
+   commix's PyPI situation), `Corsy` git-cloned, a Debian
    proot with Caido's CLI and Metasploit Framework (via rapid7's own
    nightly-installer script — this one's a large download, do it on
    Wi-Fi), and a `~/wordlists` directory (set `WORDLISTS=1 bash setup.sh`
@@ -427,3 +430,8 @@ folder aside (`mv ~/pentest-toolkit ~/pentest-toolkit-old`) once you've
 run the test suite here successfully. If you have old recon data worth
 keeping, the path moved from `~/hunt/targets/<label>/` to
 `~/hunt-v2/targets/<label>/recon/`.
+
+## Credit
+
+Built by Idorenyin Bassey.
+[github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/mobile-pentest-toolkit)
