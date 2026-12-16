@@ -232,18 +232,18 @@ Example for an authorized test account and target label:
 
 ```bash
 # Collect login details and create an encrypted session
-bash modules/auth.sh ufok.ng login
+bash modules/auth.sh example.com login
 
 # Check that the session exists and inspect its non-secret metadata
 bash core/session.sh list
-bash core/session.sh show ufok.ng
+bash core/session.sh show example.com
 
 # Test that the saved session still works
-bash modules/auth.sh ufok.ng test
+bash modules/auth.sh example.com test
 
 # Run supported authenticated workflows
-bash modules/recon.sh ufok.ng --auth
-bash modules/scan.sh ufok.ng --auth
+bash modules/recon.sh example.com --auth
+bash modules/scan.sh example.com --auth
 ```
 
 Use the target label that matches your workspace. Check each module's
