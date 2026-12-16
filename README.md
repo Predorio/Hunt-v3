@@ -17,6 +17,11 @@ get recommended (never auto-run) when a primary tool comes up short.
 > safe. You are responsible for how you use this. The author provides no
 > warranty and accepts no liability for misuse — see `LICENSE`.
 
+## Project policies
+
+- [Disclaimer](DISCLAIMER.md) — authorized-use requirements, responsibilities, warranty, and liability.
+- [Contributing](CONTRIBUTING.md) — guidelines for issues, pull requests, code quality, testing, and responsible security reporting.
+
 ## Layout
 
 ```
