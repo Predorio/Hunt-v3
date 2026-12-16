@@ -22,10 +22,37 @@ chmod 700 "$ROOT"/private "$ROOT"/private/sessions "$ROOT"/private/sessions/meta
 [ -f "$ROOT/config/scope.txt" ] || cp "$ROOT/config/scope.txt.example" "$ROOT/config/scope.txt"
 
 termux-wake-lock 2>/dev/null || true
+trap 'termux-wake-unlock 2>/dev/null || true' EXIT
+
+# Clone a missing external tool, or update an existing checkout. A failed
+# pull does not invalidate an already-present tool; a failed first clone
+# or missing expected entry point is recorded as an installation failure.
+checkout_tool() {
+  local label="$1" url="$2" dir="$3" entry="$4"
+  if [ -d "$dir/.git" ]; then
+    if ! git -C "$dir" pull --ff-only; then
+      warn "$label update failed; keeping the existing checkout."
+    fi
+  elif [ -e "$dir" ]; then
+    warn "$dir exists but is not a Git checkout; checking its entry point."
+  else
+    if ! git clone "$url" "$dir"; then
+      warn "$label clone failed."
+      FAILED+=("$label clone")
+      return 1
+    fi
+  fi
+  if [ -n "$entry" ] && [ ! -f "$dir/$entry" ]; then
+    warn "$label entry point missing: $dir/$entry"
+    FAILED+=("$label entry point")
+    return 1
+  fi
+  return 0
+}
 
 log "Updating Termux"
-pkg update -y || true
-pkg upgrade -y -o Dpkg::Options::="--force-confnew" || true
+pkg update -y || { warn "Termux package index update failed."; FAILED+=("pkg update"); }
+pkg upgrade -y -o Dpkg::Options::="--force-confnew" || { warn "Termux package upgrade failed."; FAILED+=("pkg upgrade"); }
 
 log "Base packages"
 # hydra/john/hashcat are NOT in this list -- Termux dropped them from its
@@ -91,29 +118,22 @@ if command -v hydra >/dev/null 2>&1; then
   log "hydra already installed, skipping build"
 else
   pkg install -y zlib libcrypt libiconv || FAILED+=("hydra deps")
-  if [ -d ~/thc-hydra/.git ]; then
-    (cd ~/thc-hydra && git pull) || true
-  else
-    git clone https://github.com/vanhauser-thc/thc-hydra ~/thc-hydra || true
+  if checkout_tool "hydra" https://github.com/vanhauser-thc/thc-hydra "$HOME/thc-hydra" configure; then
+    # --prefix is the actual fix: plain ./configure defaults to /usr/local,
+    # which Termux can't write to. $PREFIX is Termux's writable install path.
+    ( cd "$HOME/thc-hydra" && ./configure --prefix="$PREFIX" && make -j2 && make install ) \
+      || { warn "hydra build failed -- check $HOME/thc-hydra build output above"; FAILED+=("hydra build"); }
   fi
-  # --prefix is the actual fix: plain ./configure defaults to /usr/local,
-  # which Termux can't write to. $PREFIX is Termux's own env var for its
-  # real writable install location -- nothing to source or hardcode here.
-  ( cd ~/thc-hydra && ./configure --prefix="$PREFIX" && make -j2 && make install ) \
-    || { warn "hydra build failed -- check ~/thc-hydra build output above"; FAILED+=("hydra build"); }
 fi
 
 log "John the Ripper (source build -- not packaged for Termux)"
 if command -v john >/dev/null 2>&1 || [ -x ~/john/run/john ]; then
   log "john already installed, skipping build"
 else
-  if [ -d ~/john/.git ]; then
-    (cd ~/john && git pull) || true
-  else
-    git clone https://github.com/openwall/john.git ~/john || true
+  if checkout_tool "John the Ripper" https://github.com/openwall/john.git "$HOME/john" src/configure; then
+    ( cd "$HOME/john/src" && ./configure && make -s clean && make -sj"$(nproc)" ) \
+      || { warn "john build failed -- check $HOME/john/src build output above"; FAILED+=("john build"); }
   fi
-  ( cd ~/john/src && ./configure && make -s clean && make -sj"$(nproc)" ) \
-    || { warn "john build failed -- check ~/john/src build output above"; FAILED+=("john build"); }
 fi
 
 # hashcat is intentionally NOT built here: it's GPU-oriented, and without
@@ -122,12 +142,9 @@ fi
 # the Debian proot below, or on a separate machine, if you need it.
 
 log "XSStrike (modules/xsstrike.sh's external dependency)"
-if [ -f ~/XSStrike/xsstrike.py ]; then
-  log "XSStrike already present, skipping"
-else
-  git clone https://github.com/s0md3v/XSStrike ~/XSStrike || true
-  if [ -f ~/XSStrike/requirements.txt ]; then
-    pip install --no-input --break-system-packages -r ~/XSStrike/requirements.txt \
+if checkout_tool "XSStrike" https://github.com/s0md3v/XSStrike "$HOME/XSStrike" xsstrike.py; then
+  if [ -f "$HOME/XSStrike/requirements.txt" ]; then
+    pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \
       || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
   fi
 fi
@@ -136,11 +153,7 @@ log "commix (modules/commix.sh's external dependency)"
 # NOT via pip: the real commixproject/commix has no official pip package --
 # the "commix" name on PyPI is an unrelated, unofficial, near-empty wrapper
 # from a different author. Git clone is the only legitimate install path.
-if [ -f ~/commix/commix.py ]; then
-  log "commix already present, skipping"
-else
-  git clone https://github.com/commixproject/commix ~/commix || true
-fi
+checkout_tool "Commix" https://github.com/commixproject/commix "$HOME/commix" commix.py || true
 
 log "SSTImap (modules/sstimap.sh's external dependency)"
 # NOT the original tplmap (epinna/tplmap): that project is explicitly
@@ -148,12 +161,9 @@ log "SSTImap (modules/sstimap.sh's external dependency)"
 # requirements.txt (wsgiref==0.1.2, etc.) cannot build on current Python
 # at all. SSTImap is the actively maintained, Python-3-compatible
 # successor, same author lineage, same basic -u <url> usage.
-if [ -f ~/SSTImap/sstimap.py ]; then
-  log "SSTImap already present, skipping"
-else
-  git clone https://github.com/vladko312/SSTImap ~/SSTImap || true
-  if [ -f ~/SSTImap/requirements.txt ]; then
-    pip install --no-input --break-system-packages -r ~/SSTImap/requirements.txt \
+if checkout_tool "SSTImap" https://github.com/vladko312/SSTImap "$HOME/SSTImap" sstimap.py; then
+  if [ -f "$HOME/SSTImap/requirements.txt" ]; then
+    pip install --no-input --break-system-packages -r "$HOME/SSTImap/requirements.txt" \
       || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
   fi
 fi
@@ -171,63 +181,58 @@ log "Fallback / gap-fill tools (menu options 13-21's remaining gaps)"
 log "whatweb (modules/fingerprint.sh)"
 if command -v whatweb >/dev/null 2>&1; then
   log "whatweb already installed, skipping"
-else
-  if [ -d ~/WhatWeb/.git ]; then
-    (cd ~/WhatWeb && git pull) || true
+elif checkout_tool "WhatWeb" https://github.com/urbanadventurer/WhatWeb "$HOME/WhatWeb" whatweb; then
+  if chmod +x "$HOME/WhatWeb/whatweb"; then
+    grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
+      || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
+    export PATH="$PATH:$HOME/WhatWeb"
   else
-    git clone https://github.com/urbanadventurer/WhatWeb ~/WhatWeb || true
+    warn "WhatWeb entry point is not executable."
+    FAILED+=("WhatWeb executable")
   fi
-  grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
-    || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
-  export PATH="$PATH:$HOME/WhatWeb"
-  chmod +x ~/WhatWeb/whatweb 2>/dev/null || true
 fi
 
 log "nikto (modules/fingerprint.sh)"
-if command -v nikto >/dev/null 2>&1; then
+if command -v nikto >/dev/null 2>&1 && [ -f "$HOME/nikto/program/nikto.pl" ]; then
   log "nikto already installed, skipping"
-else
-  if [ -d ~/nikto/.git ]; then
-    (cd ~/nikto && git pull) || true
-  else
-    git clone https://github.com/sullo/nikto ~/nikto || true
-  fi
-  chmod +x ~/nikto/program/nikto.pl 2>/dev/null || true
-  # The actual script is nikto.pl, not nikto -- modules/fingerprint.sh
-  # checks `command -v nikto` specifically, so a bare PATH addition
-  # wouldn't satisfy it. A real wrapper, not a shell alias (aliases
-  # don't exist for non-interactive script invocation), is what's needed.
-  cat > "$PREFIX/bin/nikto" <<'NIKTOWRAP'
+elif checkout_tool "Nikto" https://github.com/sullo/nikto "$HOME/nikto" program/nikto.pl; then
+  chmod +x "$HOME/nikto/program/nikto.pl" || FAILED+=("Nikto executable")
+  # Create the wrapper only when the real Perl entry point exists.
+  if [ -f "$HOME/nikto/program/nikto.pl" ]; then
+    cat > "$PREFIX/bin/nikto" <<'NIKTOWRAP'
 #!/data/data/com.termux/files/usr/bin/bash
 exec perl "$HOME/nikto/program/nikto.pl" "$@"
 NIKTOWRAP
-  chmod +x "$PREFIX/bin/nikto"
+    chmod +x "$PREFIX/bin/nikto"
+  else
+    rm -f "$PREFIX/bin/nikto"
+    FAILED+=("Nikto wrapper")
+  fi
+else
+  # Never leave a stale wrapper that makes command -v report a broken tool.
+  rm -f "$PREFIX/bin/nikto"
 fi
 
 log "testssl.sh (modules/tls.sh -- preferred over sslscan when present)"
 if command -v testssl.sh >/dev/null 2>&1; then
   log "testssl.sh already installed, skipping"
-else
-  if [ -d ~/testssl.sh/.git ]; then
-    (cd ~/testssl.sh && git pull) || true
-  else
-    git clone --depth 1 https://github.com/drwetter/testssl.sh ~/testssl.sh || true
-  fi
-  chmod +x ~/testssl.sh/testssl.sh 2>/dev/null || true
+elif checkout_tool "testssl.sh" https://github.com/drwetter/testssl.sh "$HOME/testssl.sh" testssl.sh; then
+  chmod +x "$HOME/testssl.sh/testssl.sh" || FAILED+=("testssl.sh executable")
   grep -q 'PATH.*testssl.sh"' ~/.bashrc 2>/dev/null \
     || echo 'export PATH="$PATH:$HOME/testssl.sh"' >> ~/.bashrc
   export PATH="$PATH:$HOME/testssl.sh"
 fi
 
 log "wafw00f (modules/wafw00f.sh) -- official PyPI package, confirmed"
-pip install --no-input --break-system-packages wafw00f \
-  || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+if command -v wafw00f >/dev/null 2>&1; then
+  log "wafw00f already installed, skipping"
+else
+  pip install --no-input --break-system-packages wafw00f \
+    || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+fi
 
 log "Corsy (modules/corsy.sh)"
-if [ -f ~/Corsy/corsy.py ]; then
-  log "Corsy already present, skipping"
-else
-  git clone https://github.com/s0md3v/Corsy ~/Corsy || true
+if checkout_tool "Corsy" https://github.com/s0md3v/Corsy "$HOME/Corsy" corsy.py; then
   pip install --no-input --break-system-packages requests \
     || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
 fi
@@ -235,8 +240,12 @@ fi
 log "Wordlists"
 mkdir -p ~/wordlists
 if [ "${WORDLISTS:-0}" = "1" ]; then
-  log "SecLists (large)"
-  git clone --depth 1 https://github.com/danielmiessler/SecLists ~/wordlists/SecLists || FAILED+=("SecLists")
+  if [ -d "$HOME/wordlists/SecLists" ]; then
+    log "SecLists already present, skipping"
+  else
+    log "SecLists (large)"
+    git clone --depth 1 https://github.com/danielmiessler/SecLists "$HOME/wordlists/SecLists" || FAILED+=("SecLists")
+  fi
 fi
 
 log "Debian proot"
@@ -253,44 +262,55 @@ fi
 
 log "Provisioning Debian"
 proot-distro login debian -- bash -c '
+set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y && apt-get upgrade -y
+apt-get update -y
+apt-get upgrade -y
 apt-get install -y ca-certificates curl wget git jq unzip nmap \
   python3 python3-pip python3-venv build-essential default-jre-headless \
   firefox-esr procps net-tools dnsutils gnupg
 mkdir -p /opt/caido /root/hunt
-# Caido CLI (arm64). Get the latest release info from caido.download, not GitHub releases.
-VER=$(curl -sL https://caido.download/releases/latest | jq -r ".version")
-URL=$(curl -sL https://caido.download/releases/latest \
-  | jq -r ".links[] | select(.kind==\"cli\" and .os==\"linux\" and .arch==\"aarch64\") | .link")
-if [ -n "$URL" ] && [ "$URL" != "null" ]; then
-  curl -L "$URL" -o /tmp/caido.tar.gz && tar -xzf /tmp/caido.tar.gz -C /opt/caido
-  chmod +x /opt/caido/caido-cli 2>/dev/null
-  ln -sf /opt/caido/caido-cli /usr/local/bin/caido-cli
-  # Diagnostic only -- NOT a fix for "Caido not launching". If it still
-  # will not run, the actual runtime error (missing shared lib, proot
-  # syscall rejection, etc.) is what is needed to debug it properly;
-  # this just surfaces what got installed so that error is easier to read.
-  echo "--- Caido CLI binary check ---"
-  file /opt/caido/caido-cli 2>&1 || echo "file(1) not available to check binary type"
-  ls -la /opt/caido/
-else
-  echo "Caido URL not found automatically."
-  echo "Check manually: curl -sL https://caido.download/releases/latest | head -c 600"
-  echo "Or download the linux-aarch64 CLI from caido.io/download into /opt/caido"
+DEBIAN_FAILED=0
+
+# Caido CLI (arm64). Failures are reported to the outer setup summary.
+RELEASE="$(curl -fsSL https://caido.download/releases/latest)" || {
+  echo "Caido release metadata download failed."
+  DEBIAN_FAILED=1
+  RELEASE=""
+}
+if [ -n "$RELEASE" ]; then
+  URL="$(printf "%s" "$RELEASE" | jq -r ".links[] | select(.kind==\"cli\" and .os==\"linux\" and .arch==\"aarch64\") | .link")"
+  if [ -n "$URL" ] && [ "$URL" != "null" ] \
+    && curl -fL "$URL" -o /tmp/caido.tar.gz \
+    && tar -xzf /tmp/caido.tar.gz -C /opt/caido \
+    && [ -f /opt/caido/caido-cli ]; then
+    chmod +x /opt/caido/caido-cli
+    ln -sf /opt/caido/caido-cli /usr/local/bin/caido-cli
+    echo "--- Caido CLI binary check ---"
+    file /opt/caido/caido-cli 2>&1 || echo "file(1) not available to check binary type"
+    ls -la /opt/caido/
+  else
+    echo "Caido CLI download or extraction failed."
+    DEBIAN_FAILED=1
+  fi
 fi
 
-# Metasploit Framework -- official rapid7 nightly-installer one-liner.
-# This is a large install (framework + Ruby gems), expect it to take a
-# while on mobile data; run this on Wi-Fi.
+# Metasploit Framework -- official Rapid7 installer.
 if command -v msfconsole >/dev/null 2>&1; then
   echo "metasploit already installed, skipping"
 else
-  curl -sL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o /tmp/msfinstall \
+  if curl -fsSL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o /tmp/msfinstall \
     && chmod +x /tmp/msfinstall \
     && /tmp/msfinstall \
-    || echo "metasploit install failed -- see output above"
+    && command -v msfconsole >/dev/null 2>&1; then
+    echo "Metasploit installed successfully."
+  else
+    echo "Metasploit install failed or msfconsole is missing."
+    DEBIAN_FAILED=1
+  fi
 fi
+
+exit "$DEBIAN_FAILED"
 ' || FAILED+=("debian provisioning")
 
 echo "Checking core dependencies..."
@@ -301,6 +321,7 @@ done
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "Still missing: ${missing[*]} -- install attempted above but didn't take."
   echo "Try manually: pkg install -y ${missing[*]}"
+  FAILED+=("core dependencies")
 else
   echo "All core dependencies present."
 fi
@@ -313,9 +334,8 @@ else
 fi
 
 log "Done"
-[ ${#FAILED[@]} -gt 0 ] && printf 'Failed: %s\n' "${FAILED[@]}"
 echo
-echo "V2 workspace ready at: $ROOT"
+echo "V2 workspace initialized at: $ROOT"
 echo "Next: edit config/scope.txt with your program's real written scope"
 echo "      before running any module against a real target."
 echo
@@ -323,3 +343,9 @@ echo "Run: source ~/.bashrc"
 echo "Enter Debian: deb"
 echo "Start Caido (inside deb): caido-cli --listen 127.0.0.1:8080"
 echo "hydra/john are native Termux now -- just run: hydra -h / john"
+if [ "${#FAILED[@]}" -gt 0 ]; then
+  printf '\nFailed or incomplete components: %s\n' "${FAILED[@]}"
+  echo "Setup finished partially. Resolve the listed failures before relying on every menu feature."
+  exit 1
+fi
+echo "All requested setup steps completed successfully."
