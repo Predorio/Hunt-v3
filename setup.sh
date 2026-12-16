@@ -39,8 +39,11 @@ pkg install -y git curl wget golang python nodejs rust clang make \
   tmux neovim nmap jq openssh termux-api proot-distro unzip zip \
   dnsutils whois openssl-tool libffi libxml2 libxslt which net-tools \
   android-tools autoconf automake libtool pkg-config libssh perl \
-  age fzf \
+  age fzf ruby sslscan \
   || FAILED+=("base packages")
+# ruby: needed by whatweb (modules/fingerprint.sh). sslscan: Termux
+# genuinely packages this one -- confirmed against its own build.sh --
+# unlike testssl.sh/nikto/whatweb below, which aren't packaged anywhere.
 
 log "Go env"
 grep -q 'GOPATH' ~/.bashrc 2>/dev/null || cat >> ~/.bashrc << 'RC'
@@ -65,6 +68,11 @@ goi github.com/tomnomnom/anew@latest
 goi github.com/tomnomnom/gf@latest
 goi github.com/tomnomnom/unfurl@latest
 goi github.com/hahwul/dalfox/v2@latest
+goi github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
+# amass moved its own import path from the old OWASP/Amass to
+# owasp-amass/amass/v4 -- this is the current one per the project's own
+# README, not the stale path still floating around in older guides.
+goi github.com/owasp-amass/amass/v4/...@master
 
 log "Python tools"
 # --break-system-packages: current Termux python marks itself
@@ -148,6 +156,80 @@ else
     pip install --no-input --break-system-packages -r ~/SSTImap/requirements.txt \
       || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
   fi
+fi
+
+log "Fallback / gap-fill tools (menu options 13-21's remaining gaps)"
+# These are the fallback-menu tools that weren't already covered above
+# (dalfox/commix/SSTImap) or just added (naabu/amass). whatweb and nikto
+# are not packaged anywhere for Termux -- confirmed, same situation as
+# hydra/john/nikto originally -- so they're git-cloned and PATH-wired
+# instead, same pattern as everything else in this toolkit that has no
+# real package. wafw00f's PyPI package IS the genuine official one from
+# EnableSecurity (unlike commix's PyPI situation) -- confirmed against
+# its own README before relying on it here.
+
+log "whatweb (modules/fingerprint.sh)"
+if command -v whatweb >/dev/null 2>&1; then
+  log "whatweb already installed, skipping"
+else
+  if [ -d ~/WhatWeb/.git ]; then
+    (cd ~/WhatWeb && git pull) || true
+  else
+    git clone https://github.com/urbanadventurer/WhatWeb ~/WhatWeb || true
+  fi
+  grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
+    || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
+  export PATH="$PATH:$HOME/WhatWeb"
+  chmod +x ~/WhatWeb/whatweb 2>/dev/null || true
+fi
+
+log "nikto (modules/fingerprint.sh)"
+if command -v nikto >/dev/null 2>&1; then
+  log "nikto already installed, skipping"
+else
+  if [ -d ~/nikto/.git ]; then
+    (cd ~/nikto && git pull) || true
+  else
+    git clone https://github.com/sullo/nikto ~/nikto || true
+  fi
+  chmod +x ~/nikto/program/nikto.pl 2>/dev/null || true
+  # The actual script is nikto.pl, not nikto -- modules/fingerprint.sh
+  # checks `command -v nikto` specifically, so a bare PATH addition
+  # wouldn't satisfy it. A real wrapper, not a shell alias (aliases
+  # don't exist for non-interactive script invocation), is what's needed.
+  cat > "$PREFIX/bin/nikto" <<'NIKTOWRAP'
+#!/data/data/com.termux/files/usr/bin/bash
+exec perl "$HOME/nikto/program/nikto.pl" "$@"
+NIKTOWRAP
+  chmod +x "$PREFIX/bin/nikto"
+fi
+
+log "testssl.sh (modules/tls.sh -- preferred over sslscan when present)"
+if command -v testssl.sh >/dev/null 2>&1; then
+  log "testssl.sh already installed, skipping"
+else
+  if [ -d ~/testssl.sh/.git ]; then
+    (cd ~/testssl.sh && git pull) || true
+  else
+    git clone --depth 1 https://github.com/drwetter/testssl.sh ~/testssl.sh || true
+  fi
+  chmod +x ~/testssl.sh/testssl.sh 2>/dev/null || true
+  grep -q 'PATH.*testssl.sh"' ~/.bashrc 2>/dev/null \
+    || echo 'export PATH="$PATH:$HOME/testssl.sh"' >> ~/.bashrc
+  export PATH="$PATH:$HOME/testssl.sh"
+fi
+
+log "wafw00f (modules/wafw00f.sh) -- official PyPI package, confirmed"
+pip install --no-input --break-system-packages wafw00f \
+  || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+
+log "Corsy (modules/corsy.sh)"
+if [ -f ~/Corsy/corsy.py ]; then
+  log "Corsy already present, skipping"
+else
+  git clone https://github.com/s0md3v/Corsy ~/Corsy || true
+  pip install --no-input --break-system-packages requests \
+    || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
 fi
 
 log "Wordlists"
