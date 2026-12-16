@@ -41,7 +41,7 @@ workspace_menu() {
 }
 
 auth_menu() {
-  read -r -p "Target label (e.g. ufok.ng): " t
+  read -r -p "Target label (e.g. example.com): " t
   [ -n "$t" ] || { echo "Target label is required."; return 1; }
   bash "$ROOT/modules/auth.sh" "$t" login
 }
