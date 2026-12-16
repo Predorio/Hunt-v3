@@ -178,12 +178,144 @@ module directly (`bash modules/recon.sh example.com acme`) is just as safe.
 18. WAF fingerprinting (wafw00f)
 19. CORS misconfig check (Corsy)
 20. Command injection testing (commix)
+21. SSTI testing (SSTImap)
+22. Login / authenticate target (auth.sh)
 0.  Exit
 ```
 
-Typical flow: workspace (1) → auth login if needed (`bash modules/auth.sh
-<label> login`) → recon (3) → scan (4) → whichever vuln-class tools apply
-→ evidence (7).
+Typical flow: define and verify scope → workspace (1) → authenticate when
+the assessment includes logged-in functionality (22) → recon (3) → scan
+(4) → whichever in-scope vulnerability-class tools apply → evidence (7).
+Public, unauthenticated discovery can be performed before login; do not
+delay it merely because no session exists. For an authenticated assessment,
+however, obtain and verify the intended test-account session before starting
+the authenticated recon and scan stages.
+
+### Authentication first: why sessions matter
+
+A website or API often exposes different functionality depending on
+whether a visitor is logged in and which role their account has. Without a
+session, recon and scanning generally observe only the public or
+unauthenticated attack surface. With a valid, authorized test-account
+session, supported HTTP-based modules can examine the additional
+authenticated surface: account pages, private API routes, forms, user-owned
+resources, and role-restricted functionality.
+
+This is important because some security weaknesses only become visible
+after login. Examples include insecure direct object references (IDOR),
+broken access control, privilege-boundary mistakes, and weaknesses in
+authenticated workflows. A successful login does **not** prove that the
+account is allowed to access every resource or action; testing those
+boundaries is the point, and must remain within the program's rules.
+
+#### Recommended order
+
+1. **Confirm authorization and scope.** Read the program's written scope
+   and rules. Confirm that authenticated testing, the test account, and
+   the planned request volume are permitted. Configure
+   `config/scope.txt` before any active testing.
+2. **Create/select the target workspace.** Use menu option 1 and keep
+   target labels consistent across the session manager and modules.
+3. **Log in with the authorized test account.** Choose menu option 22,
+   or run the command below. Follow the prompts for the login page,
+   login request, field names, credentials, and verification details.
+4. **Save and verify the session.** The auth flow captures the resulting
+   session cookie and hands it to the session manager for encrypted
+   storage. Test the saved session before relying on it.
+5. **Run recon and scanning.** Start public discovery whenever useful;
+   run authenticated recon and supported HTTP checks with the auth option
+   enabled. Not every tool or protocol uses browser cookies.
+6. **Review and report.** Validate results manually, record evidence, and
+   avoid treating scanner output as a confirmed vulnerability.
+
+Example for an authorized test account and target label:
+
+```bash
+# Collect login details and create an encrypted session
+bash modules/auth.sh ufok.ng login
+
+# Check that the session exists and inspect its non-secret metadata
+bash core/session.sh list
+bash core/session.sh show ufok.ng
+
+# Test that the saved session still works
+bash modules/auth.sh ufok.ng test
+
+# Run supported authenticated workflows
+bash modules/recon.sh ufok.ng --auth
+bash modules/scan.sh ufok.ng --auth
+```
+
+Use the target label that matches your workspace. Check each module's
+usage if its arguments differ in your checkout. A session can expire or
+be invalidated; if verification fails, log in again rather than assuming
+the old cookie is still valid.
+
+#### Benefits of logging in through auth.sh
+
+- **Automatic session capture:** the login flow makes the configured
+  login request and collects the resulting session cookie(s), avoiding
+  the need to manually copy them out of browser developer tools.
+- **Convenient reuse:** the encrypted session can be retrieved by
+  supported modules when authenticated testing is requested.
+- **Less handling of raw cookies:** the captured cookie is piped directly
+  into the session manager instead of requiring the operator to paste it
+  into multiple commands.
+- **Encrypted at rest:** session data is stored using `age` encryption
+  under `private/sessions/`, rather than as a plaintext cookie file.
+- **Verification and lifecycle controls:** the session can be tested,
+  listed, inspected through non-secret metadata, or deleted using the
+  auth/session commands.
+- **Broader assessment coverage:** authenticated routes and workflows
+  can be assessed in addition to the public attack surface.
+
+#### Limitations and risks
+
+- **Credentials are sensitive.** Enter them only into your trusted local
+  Termux session. Do not paste passwords, cookies, authorization
+  headers, or decrypted session contents into chat, screenshots, issue
+  reports, or shell history.
+- **A cookie is a bearer credential.** Anyone who obtains a valid session
+  cookie may be able to act as that account until the server expires or
+  revokes it. Protect the device, encrypted session files, and passphrase.
+- **Sessions expire.** Logout, password changes, server-side rotation,
+  inactivity timeouts, or security controls can invalidate a saved
+  session. Verify it before an authenticated run.
+- **Login automation is not universal.** Multi-factor authentication,
+  CAPTCHA, SSO redirects, JavaScript-heavy login flows, anti-bot
+  challenges, and unusual CSRF mechanisms may require manual handling
+  or may not be supported by the current prompt-driven login flow.
+- **Account lockout and alerting are possible.** Incorrect credentials
+  or repeated automated logins may trigger lockouts, notifications, or
+  defensive monitoring. Use a program-provided test account and follow
+  its rules.
+- **The session may have limited permissions.** A normal user session
+  does not grant administrator access, and a logged-in state does not
+  authorize access to other users' data or out-of-scope endpoints.
+- **Not every tool can use the session.** Cookie-based authentication
+  applies to compatible HTTP workflows. For example, ordinary Nmap
+  port discovery does not use browser cookies; proxy tools such as Caido
+  have their own traffic/session workflows.
+- **Encrypted storage is not a complete security boundary.** Anyone
+  with access to the unlocked account, the passphrase, or a live
+  decrypted cookie can still misuse the session. Clear sessions when
+  they are no longer needed and never commit private session files.
+
+#### Authenticated versus unauthenticated recon
+
+Authentication should be an early prerequisite for **authenticated**
+reconnaissance and scanning, not a reason to skip public discovery.
+Unauthenticated recon can identify public hosts, services, pages, and
+metadata without logging in. Authenticated recon can then expand the
+assessment to content and routes visible to the test account. Running
+both perspectives can be useful, provided each activity is permitted
+by the written scope and program rules.
+
+A practical rule: confirm scope first; perform public discovery when
+useful; authenticate before testing features that require a user session;
+verify the session; then run only the modules and request types that
+support it. Never assume that having credentials or a valid session
+expands the authorized scope.
 
 Brute-force and SQLi stay off until you deliberately flip them in
 `config/settings.conf` (`BRUTE_FORCE_ENABLED=1`, `SQLI_ENABLED=1`), and
