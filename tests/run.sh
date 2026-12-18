@@ -32,11 +32,13 @@ run_test test-labels.sh
 run_test test-scope.sh
 run_test test-url-scope-parser.sh
 run_test test-safety.sh
+run_test test-stop-menu.sh
 run_test test-runner.sh
 run_test test-report.sh
 run_test test-recon-failure-handling.sh
 run_test test-nuclei-picker.sh
 run_test test-auth-hardening.sh
+run_test test-hunt-ai-controller.sh
 
 if command -v age >/dev/null 2>&1 && command -v expect >/dev/null 2>&1; then
   run_test test-session.sh

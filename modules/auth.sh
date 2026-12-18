@@ -72,20 +72,7 @@ save_auth_config() {
 }
 
 auth_url_host() {
-  python3 - "$1" <<'PYEOF'
-import sys
-from urllib.parse import urlsplit
-try:
-    u = urlsplit(sys.argv[1])
-    if u.scheme not in ("http", "https") or not u.hostname:
-        raise ValueError("scheme/host")
-    if u.username is not None or u.password is not None:
-        raise ValueError("userinfo")
-    _ = u.port
-    print(u.hostname.encode("idna").decode("ascii").lower())
-except Exception:
-    raise SystemExit(1)
-PYEOF
+  hunt_url_auth_host "$1"
 }
 
 case "$ACTION" in
@@ -105,13 +92,16 @@ case "$ACTION" in
     auth_defaults
     load_auth_config
     [ -n "${TEST_URL:-}" ] || { echo "No TEST_URL saved; run login first."; exit 1; }
-    TEST_HOST="$(auth_url_host "$TEST_URL")" || hunt_fatal "Invalid verification URL: use an absolute http(s) URL without user-info."
+    TEST_HOST="$(auth_url_host "$TEST_URL")" || hunt_fatal "Invalid verification URL: use an HTTPS URL on the standard port without user-info."
     hunt_scope_require "$TEST_HOST"
+    SESSION_META="$ROOT/private/sessions/metadata/$T.meta"
+    SESSION_HOST="$(awk -F= '$1=="host" {print $2; exit}' "$SESSION_META" 2>/dev/null || true)"
+    [ -n "$SESSION_HOST" ] && [ "$TEST_HOST" = "$SESSION_HOST" ] || hunt_fatal "Verification URL must match the host bound to this saved session."
     umask 077
     TEST_TMP="$(mktemp -d)"
     chmod 700 "$TEST_TMP"
     trap 'rm -rf "$TEST_TMP"' EXIT
-    COOKIE_LINE="$(bash "$ROOT/core/session.sh" get "$T")" || hunt_fatal "Failed to decrypt session for '$T'"
+    COOKIE_LINE="$(bash "$ROOT/core/session.sh" get "$T" "$TEST_HOST")" || hunt_fatal "Failed to decrypt session for '$T'"
     printf '%s\n' "$COOKIE_LINE" > "$TEST_TMP/cookie.header"
     chmod 600 "$TEST_TMP/cookie.header"
     unset COOKIE_LINE
@@ -166,11 +156,12 @@ LOGIN_PAGE="${IN:-$LOGIN_PAGE}"
 read -r -p "Login POST URL [${LOGIN_POST:-$LOGIN_PAGE}]: " IN
 LOGIN_POST="${IN:-${LOGIN_POST:-$LOGIN_PAGE}}"
 
-LOGIN_HOST="$(auth_url_host "$LOGIN_PAGE")" || hunt_fatal "Invalid login page URL: use an absolute http(s) URL without user-info."
-POST_HOST="$(auth_url_host "$LOGIN_POST")" || hunt_fatal "Invalid login POST URL: use an absolute http(s) URL without user-info."
+LOGIN_HOST="$(auth_url_host "$LOGIN_PAGE")" || hunt_fatal "Invalid login page URL: use an HTTPS URL on the standard port without user-info."
+POST_HOST="$(auth_url_host "$LOGIN_POST")" || hunt_fatal "Invalid login POST URL: use an HTTPS URL on the standard port without user-info."
 # Independent scope check, before a single byte is sent anywhere.
 hunt_scope_require "$LOGIN_HOST"
 hunt_scope_require "$POST_HOST"
+[ "$LOGIN_HOST" = "$POST_HOST" ] || hunt_fatal "Login page and POST URL must use the same host so the saved session can be host-bound safely."
 
 read -r -p "Username field name [${USER_FIELD:-username}]: " IN
 USER_FIELD="${IN:-${USER_FIELD:-username}}"
@@ -251,6 +242,9 @@ echo "Login response status: $HTTP_CODE"
 save_auth_config
 
 if [ -n "$TEST_URL" ] && [ -n "$SUCCESS_STRING" ]; then
+  TEST_HOST="$(auth_url_host "$TEST_URL")" || hunt_fatal "Invalid verification URL."
+  hunt_scope_require "$TEST_HOST"
+  [ "$TEST_HOST" = "$LOGIN_HOST" ] || hunt_fatal "Verification URL must use the same host as the login session."
   hunt_info "Verifying session"
   curl -s -b "$JAR" "$TEST_URL" -o "$TMPDIR_JAR/test_page.html"
   grep -q "$SUCCESS_STRING" "$TMPDIR_JAR/test_page.html" \
@@ -266,7 +260,7 @@ COOKIE_LINE="Cookie: $COOKIE_STR"
 unset COOKIE_STR
 
 hunt_info "Encrypting session for storage (you'll be asked for an encryption passphrase)"
-printf '%s\n' "$COOKIE_LINE" | bash "$ROOT/core/session.sh" set-stdin "$T"
+printf '%s\n' "$COOKIE_LINE" | bash "$ROOT/core/session.sh" set-stdin "$T" "$LOGIN_HOST"
 unset COOKIE_LINE
 # trap above wipes the plaintext jar/html files on exit.
 

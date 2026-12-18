@@ -12,6 +12,11 @@ HUNT_ROOT="$ROOT"
 source "$ROOT/core/common.sh"
 source "$ROOT/core/scope.sh"
 source "$ROOT/core/safety.sh"
+case "$HUNT_SCOPE_FILE" in
+  /*) ;;
+  *) HUNT_SCOPE_FILE="$PWD/$HUNT_SCOPE_FILE" ;;
+esac
+export HUNT_SCOPE_FILE
 source "$ROOT/core/logging.sh"
 source "$ROOT/core/runner.sh"
 source "$ROOT/core/recommend.sh"
@@ -26,11 +31,92 @@ for a in "$@"; do
 done
 DOM="${ARGS[0]:-}"; T="${ARGS[1]:-$DOM}"
 [ -z "$DOM" ] && { echo "Usage: recon.sh <domain> [target-name] [--auth]"; exit 1; }
+DOM="$(python3 - "$DOM" <<'PYEOF'
+import re, sys
+raw = sys.argv[1]
+if any(ch in raw for ch in "/\\?#@") or "://" in raw:
+    raise SystemExit(1)
+try:
+    host = raw.rstrip(".").encode("idna").decode("ascii").lower()
+except UnicodeError:
+    raise SystemExit(1)
+label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+if len(host) > 253 or not all(re.fullmatch(label, part) for part in host.split(".")):
+    raise SystemExit(1)
+print(host)
+PYEOF
+)" || hunt_fatal "Recon target must be a valid hostname only (no scheme, path, query, or port)."
 
 hunt_validate_label "$T"
 # The module validates scope on its own -- it does not trust that
 # hunt.sh (or whatever launched it) already checked this.
 hunt_scope_require "$DOM"
+
+# Recon writes cumulative workspace files. Hold an OS-backed per-workspace
+# lock for the entire run so filtering/append operations cannot race another
+# recon process. The helper exits automatically if this shell is killed.
+RECON_LOCK_PID=""
+RECON_LOCK_STATUS=""
+AUTH_TMP=""
+recon_cleanup() {
+  if [ -n "$RECON_LOCK_PID" ]; then
+    kill "$RECON_LOCK_PID" 2>/dev/null || true
+    wait "$RECON_LOCK_PID" 2>/dev/null || true
+  fi
+  [ -z "$RECON_LOCK_STATUS" ] || rm -f "$RECON_LOCK_STATUS"
+  [ -z "$AUTH_TMP" ] || rm -rf "$AUTH_TMP"
+  termux-wake-unlock 2>/dev/null || true
+}
+trap recon_cleanup EXIT
+
+LOCK_DIR="$ROOT/private/locks"
+[ ! -L "$ROOT/private" ] && [ ! -L "$LOCK_DIR" ] || hunt_fatal "Unsafe symlink in private lock path."
+mkdir -p "$LOCK_DIR"
+chmod 700 "$ROOT/private" "$LOCK_DIR"
+RECON_LOCK_FILE="$LOCK_DIR/recon-$T.lock"
+RECON_LOCK_STATUS="$(mktemp "$LOCK_DIR/recon-$T.status.XXXXXX")"
+chmod 600 "$RECON_LOCK_STATUS"
+python3 - "$RECON_LOCK_FILE" "$BASHPID" "$RECON_LOCK_STATUS" <<'PYEOF' >/dev/null 2>&1 &
+import fcntl, os, sys, time
+lock_path, parent_pid, status_path = sys.argv[1:]
+fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+os.fchmod(fd, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    with open(status_path, "w", encoding="ascii") as status:
+        status.write("BUSY")
+    raise SystemExit(73)
+with open(status_path, "w", encoding="ascii") as status:
+    status.write("LOCKED")
+parent = int(parent_pid)
+while True:
+    try:
+        os.kill(parent, 0)
+    except ProcessLookupError:
+        break
+    except PermissionError:
+        pass
+    time.sleep(0.25)
+PYEOF
+RECON_LOCK_PID=$!
+for attempt in {1..50}; do
+  [ -s "$RECON_LOCK_STATUS" ] && break
+  kill -0 "$RECON_LOCK_PID" 2>/dev/null || break
+  sleep 0.02
+done
+if ! grep -qx "LOCKED" "$RECON_LOCK_STATUS"; then
+  wait "$RECON_LOCK_PID" 2>/dev/null || true
+  RECON_LOCK_PID=""
+  hunt_fatal "Another recon run is active for workspace '$T', or the workspace lock could not be acquired."
+fi
+if [ "$AUTHFLAG" = "1" ]; then
+  SESSION_META="$ROOT/private/sessions/metadata/$T.meta"
+  SESSION_DATA="$ROOT/private/sessions/data/$T.age"
+  [ ! -L "$SESSION_META" ] && [ ! -L "$SESSION_DATA" ] && [ -s "$SESSION_META" ] && [ -s "$SESSION_DATA" ] || hunt_fatal "Authenticated recon requires a complete saved session. Run modules/auth.sh $T login again."
+  SESSION_HOST="$(awk -F= '$1=="host" {print $2; exit}' "$SESSION_META")"
+  [ -n "$SESSION_HOST" ] && [ "$SESSION_HOST" = "$DOM" ] || hunt_fatal "Saved session is not bound to recon host '$DOM'. Re-authenticate this exact host."
+fi
 
 hunt_require_cmd subfinder assetfinder dnsx httpx gau katana gf nuclei
 
@@ -49,9 +135,9 @@ hunt_log "recon starting: domain=$DOM target=$T run=$RUN_ID"
 cd "$D" || exit 1
 termux-wake-lock 2>/dev/null || true
 
-AUTHHDR=()
 HTTPX_AUTH=()
-AUTH_TMP=""
+HTTPX_INPUT="resolved.txt"
+HTTPX_HTTPS=()
 AUTH_HEADER_FILE=""
 AUTH_SECRET_FILE=""
 if [ "$AUTHFLAG" = "1" ]; then
@@ -60,8 +146,7 @@ if [ "$AUTHFLAG" = "1" ]; then
     umask 077
     AUTH_TMP="$(mktemp -d)"
     chmod 700 "$AUTH_TMP"
-    trap 'rm -rf "$AUTH_TMP"; termux-wake-unlock 2>/dev/null || true' EXIT
-    COOKIE_LINE="$(bash "$ROOT/core/session.sh" get "$T")" || hunt_fatal "Failed to decrypt session for '$T'"
+    COOKIE_LINE="$(bash "$ROOT/core/session.sh" get "$T" "$DOM")" || hunt_fatal "Failed to decrypt session for '$T'"
     AUTH_HEADER_FILE="$AUTH_TMP/cookie.header"
     AUTH_SECRET_FILE="$AUTH_TMP/httpx-secrets.yaml"
     printf '%s\n' "$COOKIE_LINE" > "$AUTH_HEADER_FILE"
@@ -86,7 +171,7 @@ for item in raw.split(";"):
     cookies.append({"key": name, "value": value})
 if not cookies:
     raise SystemExit("Stored session contains no cookies.")
-pattern = r"(^|\.)" + re.escape(domain.rstrip(".")) + r"$"
+pattern = r"^" + re.escape(domain.rstrip(".")) + r"$"
 secret = {
     "id": "hunt-saved-session",
     "info": {"name": "HUNT encrypted session"},
@@ -100,14 +185,17 @@ with open(output_path, "w", encoding="utf-8") as target:
     json.dump(secret, target)
 PYEOF
     chmod 600 "$AUTH_SECRET_FILE"
-    AUTHHDR=(-H "$AUTH_HEADER_FILE")
     HTTPX_AUTH=(-sf "$AUTH_SECRET_FILE")
+    HTTPX_HTTPS=(-nfs)
     if ! httpx -h 2>&1 | grep -q -- '-sf'; then
       hunt_fatal "This httpx build lacks -sf secret-file support. Update httpx before running authenticated recon; HUNT will not put the cookie in command arguments."
     fi
+    if ! httpx -h 2>&1 | grep -q -- '-nfs'; then
+      hunt_fatal "This httpx build lacks -nfs (no-fallback-scheme). Update httpx before authenticated recon so the saved session cannot be sent over cleartext HTTP."
+    fi
     unset COOKIE_LINE
   else
-    hunt_warn "--auth given but no stored session for '$T'. Run: bash core/session.sh set $T"
+    hunt_fatal "--auth requested but no stored session for '$T'. Authenticate again; refusing unauthenticated fallback."
   fi
 fi
 
@@ -172,11 +260,64 @@ run_piped_step() {
 run_piped_step "Subdomains (subfinder)" 0 -- 'subfinder -d "$DOM" -silent | anew subs.txt'
 run_piped_step "Subdomains (assetfinder)" 0 -- 'assetfinder --subs-only "$DOM" | anew subs.txt'
 echo "$DOM" | anew subs.txt >/dev/null
+
+# Cumulative workspaces can contain hosts from earlier runs. Filter every
+# discovered hostname against the current allowlist before DNS or HTTP traffic.
+filter_scoped_hosts() {
+  local file="$1" tmp host
+  [ -f "$file" ] || return 0
+  tmp="$(mktemp "${file}.scope.XXXXXX")"
+  chmod 600 "$tmp"
+  while IFS= read -r host || [ -n "$host" ]; do
+    host="${host%%[[:space:]]*}"
+    [ -z "$host" ] && continue
+    if hunt_scope_check "$host" >/dev/null 2>&1; then
+      printf '%s\n' "$host" >> "$tmp"
+    else
+      hunt_warn "Skipping discovered host outside current scope: $host"
+    fi
+  done < "$file"
+  mv -f "$tmp" "$file"
+}
+
+# Archive and crawl URL lists are cumulative too. Remove stale or out-of-scope
+# records before they can poison gf candidate files or cause whole-file rejects.
+filter_scoped_urls() {
+  local file="$1" tmp url host kept=0 skipped=0
+  [ -f "$file" ] || return 0
+  tmp="$(mktemp "${file}.url-scope.XXXXXX")"
+  chmod 600 "$tmp"
+  while IFS= read -r url || [ -n "$url" ]; do
+    [ -z "$url" ] && continue
+    host="$(hunt_url_host "$url" 2>/dev/null)" || { skipped=$((skipped+1)); continue; }
+    if hunt_scope_check "$host" >/dev/null 2>&1; then
+      printf '%s\n' "$url" >> "$tmp"
+      kept=$((kept+1))
+    else
+      skipped=$((skipped+1))
+    fi
+  done < "$file"
+  mv -f "$tmp" "$file"
+  [ "$skipped" -eq 0 ] || hunt_warn "Removed $skipped invalid/out-of-scope URL(s) from $file; retained $kept in-scope URL(s)."
+}
+filter_scoped_hosts subs.txt
 SUBCOUNT_RUN=$(wc -l < subs.txt 2>/dev/null || echo 0)
 echo "subs.txt: $SUBCOUNT_RUN total (cumulative across all runs)" >> "$STDOUT_LOG"
 
 if [ -z "$FAILED_STEP" ]; then
   run_piped_step "Resolving (dnsx)" 1 -- 'dnsx -l subs.txt -silent -rl 50 | anew resolved.txt'
+  filter_scoped_hosts resolved.txt
+fi
+
+# Build authenticated HTTPX targets only after this run's DNS stage and
+# current-scope filtering. Never snapshot a missing or stale resolved.txt.
+if [ "$AUTHFLAG" = "1" ] && [ -z "$FAILED_STEP" ] && [ -s resolved.txt ]; then
+  HTTPX_INPUT="$AUTH_TMP/https-targets.txt"
+  : > "$HTTPX_INPUT"
+  while IFS= read -r host || [ -n "$host" ]; do
+    [ -z "$host" ] || printf 'https://%s\n' "$host" >> "$HTTPX_INPUT"
+  done < resolved.txt
+  chmod 600 "$HTTPX_INPUT"
 fi
 
 RESOLVED_COUNT=$([ -f resolved.txt ] && wc -l < resolved.txt || echo 0)
@@ -190,7 +331,7 @@ if [ -z "${SKIP_REST:-}" ] && [ -z "$FAILED_STEP" ]; then
   hunt_stop_check   # re-checked immediately before each active operation
   rm -f httpx_full.txt   # explicit fresh start, not relying on -o to truncate
   run_step "Probing live hosts (httpx)" 1 -- \
-    httpx -l resolved.txt -silent -rl "$RL" -threads 25 "${HTTPX_AUTH[@]}" \
+    httpx -l "$HTTPX_INPUT" -silent -rl "$RL" -threads 25 "${HTTPX_HTTPS[@]}" "${HTTPX_AUTH[@]}" \
       -status-code -title -tech-detect -o httpx_full.txt
 fi
 
@@ -208,18 +349,50 @@ if [ -z "${SKIP_REST:-}" ] && [ -z "$FAILED_STEP" ]; then
   anew live.txt < live_this_run.txt >/dev/null
 
   run_piped_step "URL collection (archives, gau)" 0 -- 'gau --threads 3 --subs "$DOM" 2>/dev/null | anew urls.txt'
+  filter_scoped_urls urls.txt
 
   hunt_stop_check
   # Crawl/scan what THIS run actually verified live, not the cumulative
   # live.txt -- a host from an earlier run that's no longer resolving/live
   # shouldn't still get crawled or nuclei'd today.
-  run_piped_step "Crawling (katana)" 0 -- \
-    'katana -list live_this_run.txt -d 2 -jc -silent -rl "$RL" -c 10 "${AUTHHDR[@]}" | anew urls.txt'
+  KATANA_SCOPE_FILE="$STAGE_DIR/scope.regex"
+  python3 - "$HUNT_SCOPE_FILE" "$KATANA_SCOPE_FILE" <<'PYEOF'
+import re, sys
+source, destination = sys.argv[1:]
+patterns = []
+with open(source, encoding="utf-8", errors="replace") as stream:
+    for raw in stream:
+        entry = raw.split("#", 1)[0].strip().lower()
+        if not entry:
+            continue
+        wildcard = entry.startswith("*.")
+        host = entry[2:] if wildcard else entry
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            continue
+        labels = host.split(".")
+        if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in labels):
+            continue
+        host_re = (r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+" if wildcard else "") + re.escape(host)
+        patterns.append(r"^https?://" + host_re + r"(?::[0-9]+)?(?:/|$)")
+with open(destination, "w", encoding="utf-8") as output:
+    output.write("\n".join(patterns) + ("\n" if patterns else ""))
+PYEOF
+  chmod 600 "$KATANA_SCOPE_FILE"
+  if [ -s "$KATANA_SCOPE_FILE" ] && katana -h scope 2>&1 | grep -q -- '-cs'; then
+    run_piped_step "Crawling (katana)" 0 -- \
+      'katana -list live_this_run.txt -d 2 -jc -silent -rl "$RL" -c 10 -cs "$KATANA_SCOPE_FILE" | anew urls.txt'
+  else
+    hunt_warn "Katana lacks usable explicit scope support; skipping crawler rather than risking out-of-scope requests."
+  fi
+  filter_scoped_urls urls.txt
   sort -u urls.txt -o urls.txt 2>/dev/null || true
 
   hunt_info "Interesting params (gf)"
   for p in xss sqli ssrf redirect lfi idor rce; do
     gf "$p" < urls.txt 2>/dev/null | anew "gf_$p.txt" >/dev/null
+    filter_scoped_urls "gf_$p.txt"
   done
 
   hunt_stop_check
@@ -231,10 +404,10 @@ if [ -z "${SKIP_REST:-}" ] && [ -z "$FAILED_STEP" ]; then
   nuclei_template_picker || true
   if [ "${#NUCLEI_TEMPLATE_ARGS[@]}" -gt 0 ]; then
     run_step "Nuclei (templates)" 0 -- \
-      nuclei -l live_this_run.txt "${NUCLEI_TEMPLATE_ARGS[@]}" -rl "$NRL" -c 10 -silent "${AUTHHDR[@]}" -o nuclei.txt
+      nuclei -l live_this_run.txt "${NUCLEI_TEMPLATE_ARGS[@]}" -rl "$NRL" -c 10 -silent -o nuclei.txt
   else
     run_step "Nuclei ($SEV)" 0 -- \
-      nuclei -l live_this_run.txt -severity "$SEV" -rl "$NRL" -c 10 -silent "${AUTHHDR[@]}" -o nuclei.txt
+      nuclei -l live_this_run.txt -severity "$SEV" -rl "$NRL" -c 10 -silent -o nuclei.txt
   fi
 fi
 

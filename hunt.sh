@@ -50,10 +50,18 @@ session_menu() {
   echo "1) set  2) list  3) show  4) get  5) delete"
   read -r -p "Choice: " c
   case "$c" in
-    1) read -r -p "Label: " l; bash "$ROOT/core/session.sh" set "$l" ;;
+    1)
+      read -r -p "Label: " l
+      read -r -p "Host binding (required for authenticated use; blank for generic secrets): " h
+      bash "$ROOT/core/session.sh" set "$l" "$h"
+      ;;
     2) bash "$ROOT/core/session.sh" list ;;
     3) read -r -p "Label: " l; bash "$ROOT/core/session.sh" show "$l" ;;
-    4) read -r -p "Label: " l; bash "$ROOT/core/session.sh" get "$l" ;;
+    4)
+      read -r -p "Label: " l
+      read -r -p "Expected host (optional verification): " h
+      bash "$ROOT/core/session.sh" get "$l" "$h"
+      ;;
     5) read -r -p "Label: " l; bash "$ROOT/core/session.sh" delete "$l" ;;
     *) echo "Invalid choice." ;;
   esac
@@ -225,14 +233,44 @@ history_menu() {
 }
 
 stop_menu() {
-  if [ -f "$ROOT/STOP" ]; then
-    read -r -p "STOP is currently ACTIVE. Remove it and resume? (y/n): " a
-    [ "$a" = "y" ] && rm -f "$ROOT/STOP" && echo "Resumed." || echo "Still stopped."
+  local stop_file="${HUNT_STOP_FILE:-$ROOT/STOP}"
+  if [ -f "$stop_file" ]; then
+    read -r -p "STOP is currently ACTIVE at $stop_file. Remove it and resume? (y/n): " a
+    [ "$a" = "y" ] && rm -f -- "$stop_file" && echo "Resumed." || echo "Still stopped."
   else
-    touch "$ROOT/STOP"
-    echo "EMERGENCY HALT engaged. Every module will refuse to run or continue until this is removed."
-    echo "Remove with: rm $ROOT/STOP  (or choose this menu option again)"
+    mkdir -p -- "$(dirname -- "$stop_file")"
+    touch -- "$stop_file"
+    echo "EMERGENCY HALT engaged at $stop_file. Every module will refuse to run or continue until this is removed."
+    echo "Remove with: rm -- '$stop_file'  (or choose this menu option again)"
   fi
+}
+
+
+ai_menu() {
+  echo "1) Configure AI provider"
+  echo "2) Propose an execution plan"
+  echo "3) Execute an approved plan"
+  read -r -p "Choice: " ai_choice
+  case "$ai_choice" in
+    1)
+      bash "$ROOT/ai/hunt-ai.sh" configure || echo "AI configuration failed; returning to menu."
+      ;;
+    2)
+      read -r -p "Target workspace label: " ai_label
+      read -r -p "In-scope host: " ai_domain
+      read -r -p "Use saved authenticated session? (y/n): " ai_auth
+      if [ "$ai_auth" = "y" ]; then
+        bash "$ROOT/ai/hunt-ai.sh" plan "$ai_label" "$ai_domain" --auth || echo "Plan was not created."
+      else
+        bash "$ROOT/ai/hunt-ai.sh" plan "$ai_label" "$ai_domain" || echo "Plan was not created."
+      fi
+      ;;
+    3)
+      read -r -p "Plan ID: " ai_plan
+      bash "$ROOT/ai/hunt-ai.sh" execute "$ai_plan" || echo "Plan execution did not complete."
+      ;;
+    *) echo "Invalid choice." ;;
+  esac
 }
 
 # --- colors (only used if the terminal actually supports them) ---
@@ -296,6 +334,7 @@ while true; do
   printf "${C_CYAN}%s${C_RESET}\n" "20. Command injection testing (commix)"
   printf "${C_CYAN}%s${C_RESET}\n" "21. SSTI testing (SSTImap)"
   printf "${C_GREEN}%s${C_RESET}\\n" "22. Login / authenticate target"
+  printf "${C_MAGENTA}%s${C_RESET}\\n" "23. HUNT AI (approved execution)"
   printf "${C_BOLD}%s${C_RESET}\n" " 0. Exit"
   read -r -p "$(printf "${C_MAGENTA}>${C_RESET} ")" choice
   case "$choice" in
@@ -321,6 +360,7 @@ while true; do
     20) commix_menu ;;
     21) sstimap_menu ;;
     22) auth_menu ;;
+    23) ai_menu ;;
     0) exit 0 ;;
     *) printf "${C_RED}Invalid choice.${C_RESET}\n" ;;
   esac

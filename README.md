@@ -177,6 +177,13 @@ reconnaissance or scans:
   and passes them to the session manager.
 - Set an encryption passphrase when prompted by `age`. This passphrase
   protects the saved session and is not the website password.
+- Login, POST, and verification URLs must use HTTPS on the standard
+  port and the same hostname. Authenticated modules refuse cleartext or
+  alternate-port cookie transfer.
+- The session label and host are stored inside the age-encrypted payload.
+  The plaintext metadata file is only an index/display aid; editing its
+  host field cannot rebind the encrypted cookie. Older sessions created
+  before this binding must be recreated by logging in again.
 
 The equivalent command is:
 
@@ -204,7 +211,10 @@ The session manager asks for the encryption passphrase when decrypting.
 Never paste passwords, cookies, authorization headers, or decrypted
 session contents into chat, screenshots, shell history, or reports.
 Sessions can expire or be revoked; verify again before an authenticated
-run. To remove a saved session when it is no longer needed, use menu
+run. The manual Session Manager's **set** action asks for an optional host
+binding; leave it blank only for a generic secret that will not be accepted
+by authenticated modules. Prefer the login workflow above for browser
+sessions. To remove a saved session when it is no longer needed, use menu
 option **2. Session manager** or:
 
 ```bash
@@ -296,6 +306,7 @@ module directly (`bash modules/recon.sh example.com acme`) is just as safe.
 20. Command injection testing (commix)
 21. SSTI testing (SSTImap)
 22. Login / authenticate target (auth.sh)
+23. HUNT AI (approved execution)
 0.  Exit
 ```
 
@@ -701,3 +712,37 @@ keeping, the path moved from `~/hunt/targets/<label>/` to
 
 Built by Idorenyin Bassey.
 [github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/mobile-pentest-toolkit)
+
+
+## HUNT AI (approved execution)
+
+HUNT AI proposes structured plans and can dispatch only XSStrike, Dalfox,
+and SSTImap through existing HUNT wrappers. Reconnaissance, SQLmap, and
+Commix remain manual menu actions.
+
+Run `bash ai/hunt-ai.sh configure`, then create a plan with:
+
+    bash ai/hunt-ai.sh plan <workspace-label> <in-scope-host> [--auth]
+
+Inspect the plan and explicitly approve it with:
+
+    bash ai/hunt-ai.sh execute <plan-id>
+
+The AI provider receives the normalized target hostname, selected recon
+file counts, and available module/auth choices—not cookies, passwords,
+workspace labels, raw URLs, or decrypted sessions. Remote provider URLs
+must use HTTPS; redirects are rejected and responses are size/time limited.
+Provider credentials are stored together in one private configuration file.
+
+Before an approved scan, HUNT AI filters candidates to the exact approved
+hostname. Authenticated execution requires HTTPS candidate URLs and an
+encrypted session bound to that exact login hostname. Sessions created
+before host binding must be recreated through the login menu. Missing or
+mismatched sessions are refused; they never trigger an unauthenticated
+fallback. Concurrent AI runs for the same workspace are serialized.
+The emergency STOP menu also honors `HUNT_STOP_FILE` and interrupts an
+active AI child process when that file appears.
+
+See [`ai/README.md`](ai/README.md) for the full security boundary and
+limitations. HUNT AI remains experimental; review every plan and manually
+validate scanner findings.

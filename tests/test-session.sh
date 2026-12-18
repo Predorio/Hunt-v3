@@ -21,7 +21,9 @@ PASSPHRASE="correct-horse-battery-staple"
 
 SET_OUT="$(mktemp)"
 DELETE_OUT="$(mktemp)"
-trap 'rm -f "$SET_OUT" "$DELETE_OUT"; cleanup' EXIT
+GET_OUT=""
+WRONG_HOST_OUT=""
+trap 'rm -f "$SET_OUT" "$DELETE_OUT" "$GET_OUT" "$WRONG_HOST_OUT"; cleanup' EXIT
 
 # Pass paths as environment data, not interpolated Tcl source.
 export HUNT_TEST_ROOT="$TEST_ROOT" HUNT_TEST_LABEL="$LABEL"
@@ -29,7 +31,7 @@ export HUNT_TEST_SECRET="$SECRET_VALUE" HUNT_TEST_PASSPHRASE="$PASSPHRASE"
 
 expect -c '
   set timeout 15
-  spawn bash "$env(HUNT_TEST_ROOT)/core/session.sh" set "$env(HUNT_TEST_LABEL)"
+  spawn bash "$env(HUNT_TEST_ROOT)/core/session.sh" set "$env(HUNT_TEST_LABEL)" example.test
   expect "Secret: "
   send "$env(HUNT_TEST_SECRET)\r"
   expect -re "(?i).*passphrase.*:"
@@ -56,13 +58,37 @@ check $([ "$PERM" = "600" ] && echo 0 || echo 1) "set: ciphertext file has 600 p
 
 SHOW_OUT="$(HUNT_TEST_ROOT="$TEST_ROOT" bash -c 'source "$HUNT_TEST_ROOT/core/common.sh"; source "$HUNT_TEST_ROOT/core/logging.sh"; HUNT_ROOT="$HUNT_TEST_ROOT"; source "$HUNT_TEST_ROOT/core/session.sh"; session_show "$HUNT_TEST_LABEL"')"
 check $(printf '%s' "$SHOW_OUT" | grep -q "^label=$LABEL$" && echo 0 || echo 1) "show: metadata contains the label"
+check $(printf '%s' "$SHOW_OUT" | grep -q '^host=example.test$' && echo 0 || echo 1) "show: metadata displays the host binding"
+check $(printf '%s' "$SHOW_OUT" | grep -q '^payload_version=1$' && echo 0 || echo 1) "show: metadata marks encrypted payload version"
 LIST_OUT="$(HUNT_TEST_ROOT="$TEST_ROOT" bash -c 'HUNT_ROOT="$HUNT_TEST_ROOT"; source "$HUNT_TEST_ROOT/core/common.sh"; source "$HUNT_TEST_ROOT/core/logging.sh"; source "$HUNT_TEST_ROOT/core/session.sh"; session_list')"
 check $(printf '%s' "$LIST_OUT" | grep -qx "$LABEL" && echo 0 || echo 1) "list: shows the stored label"
 
-# Decryption requires a controlling terminal. The CI test covers encrypted
-# creation and metadata; interactive get/delete remain an on-device check.
-echo "SKIPPED (manual-only): interactive get/delete require a controlling terminal."
-echo "  Verify on-device using a disposable label with core/session.sh."
+# Decrypt with the expected host and verify that changing editable metadata
+# cannot change the host stored inside the encrypted payload.
+GET_OUT="$(mktemp)"
+WRONG_HOST_OUT="$(mktemp)"
+expect -c '
+  set timeout 15
+  spawn bash "$env(HUNT_TEST_ROOT)/core/session.sh" get "$env(HUNT_TEST_LABEL)" example.test
+  expect -re "(?i).*passphrase.*:"
+  send "$env(HUNT_TEST_PASSPHRASE)\r"
+  expect -exact "$env(HUNT_TEST_SECRET)"
+  expect eof
+' >"$GET_OUT" 2>&1
+check $(grep -q "$SECRET_VALUE" "$GET_OUT" && echo 0 || echo 1) "get: encrypted payload decrypts for its bound host"
+
+sed -i 's/^host=.*/host=other.test/' "$METAFILE"
+expect -c '
+  set timeout 15
+  spawn bash "$env(HUNT_TEST_ROOT)/core/session.sh" get "$env(HUNT_TEST_LABEL)" other.test
+  expect -re "(?i).*passphrase.*:"
+  send "$env(HUNT_TEST_PASSPHRASE)\r"
+  expect eof
+' >"$WRONG_HOST_OUT" 2>&1 || true
+check $(grep -qi "host binding" "$WRONG_HOST_OUT" && echo 0 || echo 1) "get: editing metadata cannot rebind the encrypted session"
+
+
+rm -f "$GET_OUT" "$WRONG_HOST_OUT"
 
 rm -f "$SET_OUT" "$DELETE_OUT"
 echo

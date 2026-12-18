@@ -23,6 +23,7 @@ export FAKE_EXPECT_USER="hunt-test-user"
 export FAKE_EXPECT_PASSWORD="hunt-test-password"
 export FAKE_EXPECT_CSRF="csrf-test-value"
 export FAKE_EXPECT_COOKIE="Cookie: sessionid=fake-cookie-value"
+export FAKE_AGE_STORE="$TEST_TMP/age-plaintext"
 printf 'example.test\n' > "$HUNT_SCOPE_FILE"
 
 cat > "$FAKEBIN/curl" <<'CURL'
@@ -78,7 +79,7 @@ done
 if [ -n "$header_file" ]; then
   [ -f "$header_file" ] || { echo "missing cookie header file" >&2; exit 96; }
   [ "$(stat -c '%a' "$header_file")" = "600" ] || { echo "unsafe cookie header file permissions" >&2; exit 97; }
-  [ "$(cat "$header_file")" = "$FAKE_EXPECT_COOKIE" ] || { echo "cookie header content mismatch" >&2; exit 98; }
+  [ "$(cat "$header_file")" = "$FAKE_EXPECT_COOKIE" ] || { echo "cookie header content mismatch (expected=[$FAKE_EXPECT_COOKIE] actual=[$(cat "$header_file")])" >&2; exit 98; }
   printf 'private_file=%s\n' "$header_file" >> "$FAKE_CURL_AUDIT"
 fi
 
@@ -110,11 +111,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ "$decrypt" -eq 1 ]; then
-  printf '%s\n' "$FAKE_EXPECT_COOKIE"
+  [ -s "$FAKE_AGE_STORE" ] || exit 1
+  cat "$FAKE_AGE_STORE"
   exit 0
 fi
 [ -n "$out" ] || exit 1
-cat >/dev/null
+cat > "$FAKE_AGE_STORE"
 printf 'fake-age-ciphertext' > "$out"
 AGE
 chmod 700 "$FAKEBIN/curl" "$FAKEBIN/age"
@@ -134,6 +136,8 @@ META="$ROOT/private/sessions/metadata/$LABEL.meta"
 [ -f "$CONFIG" ] || { echo "FAIL: auth config was not created"; exit 1; }
 [ -f "$SESSION" ] || { echo "FAIL: encrypted session file was not created"; exit 1; }
 [ -f "$META" ] || { echo "FAIL: session metadata was not created"; exit 1; }
+grep -qx "host=example.test" "$META" || { echo "FAIL: session metadata is not bound to the login host"; exit 1; }
+grep -qx "payload_version=1" "$META" || { echo "FAIL: session metadata lacks encrypted payload version"; exit 1; }
 [ "$(stat -c '%a' "$CONFIG")" = "600" ] || { echo "FAIL: auth config permissions are not 600"; exit 1; }
 [ "$(stat -c '%a' "$SESSION")" = "600" ] || { echo "FAIL: session permissions are not 600"; exit 1; }
 
@@ -144,8 +148,25 @@ fi
 
 # Exercise session verification too: cookie data must be read from a private
 # header file, not interpolated into curl's command-line arguments.
-PATH="$FAKEBIN:$PATH" bash "$ROOT/modules/auth.sh" "$LABEL" test >"$TEST_TMP/auth-test-output" 2>&1
-grep -q 'Session looks valid' "$TEST_TMP/auth-test-output" || { echo "FAIL: saved-session verification did not succeed"; exit 1; }
+if ! PATH="$FAKEBIN:$PATH" bash "$ROOT/modules/auth.sh" "$LABEL" test >"$TEST_TMP/auth-test-output" 2>&1; then
+  echo "FAIL: saved-session verification command failed; transcript follows:"
+  cat "$TEST_TMP/auth-test-output"
+  exit 1
+fi
+grep -q 'Session looks valid' "$TEST_TMP/auth-test-output" || {
+  echo "FAIL: saved-session verification did not succeed; transcript follows:"
+  cat "$TEST_TMP/auth-test-output"
+  exit 1
+}
+python3 - "$FAKE_AGE_STORE" "$LABEL" "$FAKE_EXPECT_COOKIE" <<'PYEOF'
+import json, sys
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+assert payload["version"] == 1
+assert payload["label"] == sys.argv[2]
+assert payload["host"] == "example.test"
+assert payload["cookie"] == sys.argv[3]
+print("PASS: encrypted session plaintext contains immutable label and host binding")
+PYEOF
 
 [ "$(grep -c '^argv_clean=1$' "$FAKE_CURL_AUDIT")" -eq 4 ] || { echo "FAIL: a curl invocation exposed a credential or cookie in argv"; exit 1; }
 
