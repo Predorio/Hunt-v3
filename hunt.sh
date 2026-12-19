@@ -251,6 +251,7 @@ ai_menu() {
   echo "2) Configure AI provider"
   echo "3) Propose an execution plan"
   echo "4) Execute an approved plan"
+  echo "5) Snapshot local evidence integrity (read-only)"
   read -r -p "Choice: " ai_choice
   case "$ai_choice" in
     1)
@@ -274,6 +275,11 @@ ai_menu() {
     4)
       read -r -p "Plan ID: " ai_plan
       bash "$ROOT/ai/hunt-ai.sh" execute "$ai_plan" || echo "Plan execution did not complete."
+      ;;
+    5)
+      read -r -p "Target workspace label: " ai_label
+      read -r -p "In-scope host: " ai_domain
+      bash "$ROOT/ai/hunt-ai.sh" evidence-v4 "$ai_label" "$ai_domain" || echo "Evidence snapshot did not complete."
       ;;
     *) echo "Invalid choice." ;;
   esac
