@@ -288,6 +288,7 @@ ai_menu() {
   echo "13) Build advisory assessment plan (V11, non-executable)"
   echo "14) Build execution preflight and approval packet (V12, non-executable)"
   echo "15) Manage case remediation lifecycle and generate report (V13, local-only)"
+  echo "16) Open integrated workspace workflow hub (V14, local-only)"
   read -r -p "Choice: " ai_choice
   case "$ai_choice" in
     1)
@@ -397,6 +398,12 @@ ai_menu() {
       else
         echo "Invalid V13 action."
       fi
+      ;;
+    16)
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
+      read -r -p "In-scope host: " ai_domain
+      bash "$ROOT/ai/hunt-ai.sh" workspace-hub-v14 "$ai_label" "$ai_domain" || echo "V14 workspace hub did not complete."
       ;;
     *) echo "Invalid choice." ;;
   esac
