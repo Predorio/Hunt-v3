@@ -247,6 +247,32 @@ stop_menu() {
 
 
 ai_menu() {
+  ai_workspace_prompt() {
+    local options=() path label choice
+    for path in "$ROOT"/targets/*; do
+      [ -d "$path" ] && [ ! -L "$path" ] || continue
+      label="${path##*/}"
+      if [[ "$label" =~ ^[A-Za-z0-9._-]+$ && "$label" != *..* ]]; then
+        options+=("$label")
+      fi
+    done
+    if [ "${#options[@]}" -gt 0 ]; then
+      echo "Discovered local workspaces:"
+      select choice in "${options[@]}" "Enter label manually"; do
+        if [ "$choice" = "Enter label manually" ]; then
+          read -r -p "Target workspace label: " AI_SELECTED_LABEL
+          break
+        elif [ -n "$choice" ]; then
+          AI_SELECTED_LABEL="$choice"
+          break
+        else
+          echo "Select a listed number."
+        fi
+      done
+    else
+      read -r -p "Target workspace label: " AI_SELECTED_LABEL
+    fi
+  }
   echo "1) Analyze recon evidence (read-only)"
   echo "2) Configure AI provider"
   echo "3) Propose an execution plan"
@@ -255,10 +281,13 @@ ai_menu() {
   echo "6) Review evidence lifecycle and links (read-only)"
   echo "7) Unified analyst dashboard and task queue (read-only)"
   echo "8) Generate structured case dossier (read-only)"
+  echo "9) Discover all local workspaces and safe session labels (V8)"
+  echo "10) Inspect one workspace URL/recon context (V8)"
   read -r -p "Choice: " ai_choice
   case "$ai_choice" in
     1)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" analyze "$ai_label" "$ai_domain" || echo "Evidence analysis did not complete."
       ;;
@@ -266,7 +295,8 @@ ai_menu() {
       bash "$ROOT/ai/hunt-ai.sh" configure || echo "AI configuration failed; returning to menu."
       ;;
     3)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       read -r -p "Use saved authenticated session? (y/n): " ai_auth
       if [ "$ai_auth" = "y" ]; then
@@ -280,24 +310,41 @@ ai_menu() {
       bash "$ROOT/ai/hunt-ai.sh" execute "$ai_plan" || echo "Plan execution did not complete."
       ;;
     5)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" evidence-v4 "$ai_label" "$ai_domain" || echo "Evidence snapshot did not complete."
       ;;
     6)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" evidence-v5 "$ai_label" "$ai_domain" || echo "Evidence lifecycle review did not complete."
       ;;
     7)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" dashboard-v6 "$ai_label" "$ai_domain" || echo "V6 dashboard did not complete."
       ;;
     8)
-      read -r -p "Target workspace label: " ai_label
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" case-dossier-v7 "$ai_label" "$ai_domain" || echo "V7 case dossier did not complete."
+      ;;
+    9)
+      bash "$ROOT/ai/hunt-ai.sh" workspaces-v8 || echo "V8 workspace discovery did not complete."
+      ;;
+    10)
+      ai_workspace_prompt
+      ai_label="$AI_SELECTED_LABEL"
+      read -r -p "Optional host filter (blank = all hosts): " ai_domain
+      if [ -n "$ai_domain" ]; then
+        bash "$ROOT/ai/hunt-ai.sh" workspace-v8 "$ai_label" "$ai_domain" || echo "V8 workspace inspection did not complete."
+      else
+        bash "$ROOT/ai/hunt-ai.sh" workspace-v8 "$ai_label" || echo "V8 workspace inspection did not complete."
+      fi
       ;;
     *) echo "Invalid choice." ;;
   esac

@@ -164,3 +164,69 @@ manual-validation attestation and evidence reference. HUNT AI does not
 independently verify that claim or label it as independently confirmed.
 V3 performs no target requests, scanner execution, Ollama calls, or approval
 decisions. Written authorization is still required for any separate testing.
+
+
+## Read-only Intelligence Engine V8 — workspace awareness and context inventory
+
+Discover local workspaces, local scope entries, and safe session metadata:
+
+    bash ai/hunt-ai.sh workspaces-v8
+
+Inspect one workspace's recon inventory and URL host counts:
+
+    bash ai/hunt-ai.sh workspace-v8 <workspace-label>
+
+Optionally provide a hostname to report exact-host URL counts:
+
+    bash ai/hunt-ai.sh workspace-v8 <workspace-label> <host>
+
+The optional host is only a local report filter. It does not perform a scope
+authorization decision and does not authorize active testing.
+
+V8 discovers workspace directories under targets/, reports the presence and
+line counts of expected recon files, and summarizes valid HTTP URL counts,
+query-URL counts, and hostname counts. Reports intentionally omit raw URL
+paths and query values. Workspace labels are treated as local directory names,
+not proof of ownership or permission.
+
+V8 reads config/scope.txt as local configuration and displays its entries with
+a warning that the allowlist is not proof of written authorization. It does
+not infer permission from the existence of a target workspace or scope entry.
+
+The session inventory lists encrypted session filenames and reads only these
+allowlisted plaintext metadata fields: label, host, payload_version, and
+updated_at. It never invokes age, decrypts the encrypted payload, or reads
+cookies, tokens, passwords, or session contents. Metadata cannot establish
+whether a session is valid, current, or usable.
+
+V8 does not require a prior recon run. Workspaces without recon data remain
+discoverable and missing files are marked not available. File modification
+times and age-in-days are included as review hints; they do not prove when
+evidence was collected or whether it is trustworthy.
+
+The HUNT AI menu now offers a numbered local workspace selector for analysis,
+planning, evidence review, dashboards, case dossiers, and V8 inspection. The
+selected workspace label remains local to the controller. When an operator
+creates an AI plan, the controller adds minimized V8 context to the provider
+request: workspace/recon-directory presence, per-file counts, exact-host URL
+and query counts, file-age hints, and a boolean indicating whether a saved
+session is present and host-bound. It does not send the workspace label, raw
+URLs, URL paths, query values, session labels, cookies, tokens, passwords,
+decrypted session contents, or the local scope file. The normalized selected
+hostname and allowlisted action availability remain part of the existing plan
+context. A local scope check is not represented as proof of written
+authorization. The deterministic controller still validates scope, session
+binding, module eligibility, STOP, and explicit operator approval.
+
+The inventory and inspection commands themselves make no target requests,
+execute no scanners, do not invoke Ollama, and create no execution plan.
+Reports are saved to:
+
+- reports/hunt-ai-workspaces-v8.json
+- reports/hunt-ai-workspaces-v8.md
+- reports/hunt-ai-workspace-<label>-v8.json
+- reports/hunt-ai-workspace-<label>-v8.md
+
+The HUNT AI submenu exposes workspace discovery as option 9 and workspace
+inspection as option 10. The complete offline regression suite includes
+tests/test-hunt-ai-intelligence-v8.sh.
