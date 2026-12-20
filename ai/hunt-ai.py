@@ -37,6 +37,8 @@ from intelligence_v13 import build_report_v13, render_markdown_v13, save_report_
 from workspace_hub_v14 import build_workspace_hub_v14, render_workspace_hub_v14, save_workspace_hub_v14
 from release_readiness_v15 import build_release_readiness_v15, render_release_readiness_v15, save_release_readiness_v15
 from provider_adapter import adapter_for_config
+from provider_policy import ProviderPolicyError
+from cloud_transfer import build_cloud_evidence, confirm_cloud_transfer
 
 ROOT = Path(os.environ.get("HUNT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 AI_DIR = ROOT / "private" / "ai"
@@ -407,8 +409,8 @@ def configure():
     except ValueError:
         raise SystemExit("Invalid provider port.")
     if (not model or not parsed.hostname or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))):
-        raise SystemExit("Invalid provider configuration. Use HTTPS or localhost HTTP, no embedded credentials, and provide a model.")
+            or not local or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))):
+        raise SystemExit("This configure command currently supports loopback providers only (for example, local Ollama). Cloud provider setup is not enabled yet.")
     if AI_DIR.is_symlink():
         raise SystemExit("Private HUNT AI directory must not be a symlink.")
     AI_DIR.mkdir(parents=True, exist_ok=True)
@@ -628,6 +630,26 @@ def read_bounded_response(response, deadline, max_bytes=1024 * 1024, socket_obj=
 
 def call_model(context):
     cfg, key = load_config()
+    provider_host = urlparse(cfg["base_url"]).hostname
+    endpoint_is_local = provider_host in {"127.0.0.1", "localhost", "::1"}
+    # Legacy remote HTTPS configurations are cloud by definition and must
+    # never bypass the explicit opt-in and per-request preview gate.
+    mode = cfg.get("mode")
+    if mode is None:
+        mode = "local" if endpoint_is_local else "cloud"
+    if mode == "local" and not endpoint_is_local:
+        raise SystemExit("Local provider mode requires a loopback provider endpoint.")
+    if mode == "cloud" and endpoint_is_local:
+        raise SystemExit("Cloud provider mode requires a remote HTTPS provider endpoint.")
+    if mode == "cloud":
+        try:
+            cloud_evidence = build_cloud_evidence(cfg, context)
+            confirm_cloud_transfer(cfg, cloud_evidence)
+        except ProviderPolicyError as exc:
+            raise SystemExit("Cloud provider policy blocked the request: " + str(exc))
+        context = cloud_evidence
+    elif mode != "local":
+        raise SystemExit("Unsupported AI provider mode; refusing provider request.")
     if context.get("analysis_only") is True:
         system = (
             "You are HUNT AI performing read-only analysis of aggregate local recon metadata. "
