@@ -36,6 +36,7 @@ from intelligence_v12 import build_report_v12, render_markdown_v12, save_report_
 from intelligence_v13 import build_report_v13, render_markdown_v13, save_report_v13, record_case_event_v13
 from workspace_hub_v14 import build_workspace_hub_v14, render_workspace_hub_v14, save_workspace_hub_v14
 from release_readiness_v15 import build_release_readiness_v15, render_release_readiness_v15, save_release_readiness_v15
+from provider_adapter import adapter_for_config
 
 ROOT = Path(os.environ.get("HUNT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 AI_DIR = ROOT / "private" / "ai"
@@ -384,6 +385,10 @@ def load_config():
         raise SystemExit("Provider model is missing or invalid. Reconfigure the provider.")
     if "api_key" in cfg and not isinstance(cfg["api_key"], str):
         raise SystemExit("Provider API key has an invalid type. Reconfigure the provider.")
+    try:
+        adapter_for_config(cfg)
+    except ValueError as exc:
+        raise SystemExit("Provider configuration is unsupported: " + str(exc)) from exc
     if "api_key" not in cfg and KEY_FILE.exists():
         raise SystemExit("Legacy split provider credentials detected. Reconfigure HUNT AI before using it.")
     return cfg, cfg.get("api_key", "")
@@ -656,8 +661,8 @@ def call_model(context):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    request = urllib.request.Request(cfg["base_url"] + "/chat/completions",
-                                     data=data, headers=headers, method="POST")
+    adapter = adapter_for_config(cfg)
+    request = adapter.build_request(cfg["base_url"], data, headers)
     opener = urllib.request.build_opener(NoRedirect())
     deadline = time.monotonic() + 180
     try:
@@ -668,9 +673,7 @@ def call_model(context):
             except AttributeError as exc:
                 raise ValueError("Unable to enforce the provider response deadline on its socket.") from exc
             response_body = read_bounded_response(response, deadline, socket_obj=response_socket)
-        result = json.loads(response_body.decode("utf-8"))
-        content = result["choices"][0]["message"]["content"]
-        return json.loads(content)
+        return adapter.parse_response(response_body)
     except (urllib.error.URLError, OSError, KeyError, IndexError, ValueError, TypeError, TimeoutError) as exc:
         raise SystemExit("AI provider request/response failed: " + str(exc))
 
