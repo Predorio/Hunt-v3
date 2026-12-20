@@ -471,14 +471,75 @@ See [AI hardware, deployment modes and provider policy](../docs/AI_PROVIDERS_AND
 Regardless of provider, model output remains advisory. Scope, written-authorization responsibility, STOP, session binding, fixed arguments, module allowlists, audit records, and explicit operator approval remain deterministic HUNT controls.
 
 
-## Provider Manager V2 — private API-key file
+## Provider Manager V2 — legacy private API-key file
 
-The provider manager can isolate an API key from provider metadata:
+V2 introduced the permission-restricted `private/ai/provider.secret` file
+(mode 0600 in a mode-0700 directory). This historical format is not encrypted
+at rest and is retained only for explicit migration compatibility. New keys
+must use the V3 encrypted vault below. Do not use the legacy
+`provider-key-set` workflow for new credential storage; it is now a deprecated
+alias for the encrypted-vault command. Existing V2 files can be migrated with
+`provider-vault-import-legacy` after reviewing the source and confirming
+`MIGRATE`.
 
-    bash ai/hunt-ai.sh provider-key-set
-    bash ai/hunt-ai.sh provider-key-clear
-    bash ai/hunt-ai.sh provider-manager-v1
+## Provider Manager V3 — age-encrypted credential vault
 
-provider-key-set reads the key with hidden terminal input; never put keys in command arguments, shell history, environment dumps, tickets, or reports. provider-key-clear requires typing CLEAR. The key is stored separately in private/ai/provider.secret with mode 0600, while its directory is mode 0700. HUNT refuses symlinks, permissive files, malformed values, and ambiguous inline-plus-separate credentials. Provider requests load the separate secret only inside the controller; inventory never displays it. Existing configurations with an inline key are migrated by running configure again.
+The encrypted vault is stored at `private/ai/provider-vault.age`. It uses
+the existing `age` passphrase-encryption tool already used by HUNT's session
+store. HUNT does not implement its own cryptography.
 
-Important limitation: this V2 secret file is permission-restricted but is not encrypted at rest. Protect the device account and use Android/device-level encryption. Cloud providers remain catalog-only; this does not enable cloud configuration, provider selection, or cloud requests. A future encrypted vault and cloud adapter rollout remain separate work.
+Commands:
+
+    bash ai/hunt-ai.sh provider-vault-set
+    bash ai/hunt-ai.sh provider-vault-status
+    bash ai/hunt-ai.sh provider-vault-unlock
+    bash ai/hunt-ai.sh provider-vault-lock
+    bash ai/hunt-ai.sh provider-vault-clear
+
+The API key is entered through hidden terminal input. The `age` process
+collects the vault passphrase directly from the controlling terminal; the
+passphrase is not passed in argv, environment variables, shell history, or
+HUNT logs. Vault writes use a private directory, mode-0600 ciphertext,
+a lock file, atomic replacement, symlink checks, and authenticated encryption.
+Wrong passphrases and damaged ciphertext fail closed.
+
+Run `provider-vault-set` again to rotate the selected local provider key; HUNT unlocks the current vault and age prompts for the replacement encryption passphrase. If `configure` is run with a blank key while either the encrypted vault or legacy `provider.secret` exists, it aborts before changing the provider configuration. Clear the encrypted key with `provider-vault-clear`, clear the legacy file with `provider-key-clear`, or explicitly migrate the legacy file before configuring a no-key provider.
+
+The vault is **locked between commands**. `provider-vault-unlock` verifies
+the passphrase and ciphertext for that command only; it does not create a
+persistent unlocked session. During a provider request, HUNT decrypts the
+credential for that operation and does not write a plaintext cache.
+`provider-vault-lock` confirms the default locked state. Python cannot
+guarantee erasure of every immutable in-memory string copy; the design limits
+credential lifetime and avoids persistent plaintext caching but is not a
+hardware-backed secret enclave.
+
+To migrate an existing V2 plaintext `private/ai/provider.secret` file:
+
+    bash ai/hunt-ai.sh provider-vault-import-legacy
+
+The command requires typing `MIGRATE`, encrypts the key first, and only then
+removes the legacy file. Deleting a file does not guarantee physical erasure
+from flash storage, snapshots, or backups. Do not use this migration command
+if the source file is not the intended provider key. The older
+`provider-key-set` command is retained as a deprecated alias for encrypted
+storage. `provider-key-clear` removes a legacy plaintext file when one exists;
+otherwise it delegates to the encrypted-vault clear operation.
+
+The currently configured local provider is the only profile eligible for
+credential management. Cloud provider setup, cloud key selection, cloud
+inference, and cloud fallback remain disabled. Provider IDs are kept inside
+the encrypted vault; inventory reports only whether encrypted credentials
+exist and whether the vault is locked. A missing `age` binary, unsafe path,
+wrong passphrase, or decryption failure blocks the provider request; HUNT
+never falls back to plaintext.
+
+Threat-model limits: a strong unique passphrase is essential because an
+attacker with a copy of the ciphertext can attempt offline guesses.
+There is no meaningful offline lockout: an attacker can copy the ciphertext
+and bypass any on-device retry counter. Use a strong, unique passphrase.
+Device compromise while the vault is unlocked, malware with access to the HUNT
+process, terminal capture, memory inspection, or insecure backups can expose
+credentials. Android/device encryption and a strong device lock remain
+recommended. Cloud providers remain catalog-only and all deterministic
+scope, written-authorization, STOP, and approval controls remain local.

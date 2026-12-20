@@ -40,13 +40,15 @@ from provider_adapter import adapter_for_config
 from provider_policy import ProviderPolicyError
 from cloud_transfer import build_cloud_evidence, confirm_cloud_transfer
 from provider_manager import build_provider_inventory, render_provider_inventory
-from provider_secrets import (ProviderSecretError, read_provider_secret, write_provider_secret, clear_provider_secret)
+from provider_secrets import (ProviderSecretError, read_provider_secret, clear_provider_secret)
+from provider_vault import (ProviderVaultError, get_provider_credential, set_provider_credential, remove_provider_credential, vault_status, verify_vault_unlock)
 
 ROOT = Path(os.environ.get("HUNT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 AI_DIR = ROOT / "private" / "ai"
 CONFIG = AI_DIR / "provider.json"
 KEY_FILE = AI_DIR / "provider.key"  # legacy key file; never used with new config
-SECRET_FILE = AI_DIR / "provider.secret"
+SECRET_FILE = AI_DIR / "provider.secret"  # legacy permission-restricted file; migration only
+VAULT_FILE = AI_DIR / "provider-vault.age"
 PLANS = AI_DIR / "plans"
 AUDIT = AI_DIR / "audit.jsonl"
 ALLOWED_MODULES = {"xsstrike", "dalfox", "sstimap"}
@@ -375,7 +377,7 @@ def load_config():
     except (OSError, ValueError) as exc:
         raise SystemExit("Provider configuration is unreadable; reconfigure it.") from exc
     if not isinstance(cfg, dict) or not isinstance(cfg.get("base_url"), str):
-        raise SystemExit("Provider configuration schema is invalid; reconfigure it.")
+        raise SystemExit("Provider configuration schema is invalid. Reconfigure it.")
     base = cfg["base_url"].rstrip("/")
     parsed = urlparse(base)
     local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
@@ -395,16 +397,43 @@ def load_config():
     except ValueError as exc:
         raise SystemExit("Provider configuration is unsupported: " + str(exc)) from exc
     if KEY_FILE.exists() or KEY_FILE.is_symlink():
-        raise SystemExit("Legacy split provider credentials detected. Reconfigure HUNT AI before using it.")
-    if "api_key" in cfg and (SECRET_FILE.exists() or SECRET_FILE.is_symlink()):
-        raise SystemExit("Both legacy inline and separate provider credentials exist. Resolve the duplicate safely before use.")
-    try:
-        api_key = cfg.get("api_key", "") if "api_key" in cfg else (
-            read_provider_secret(SECRET_FILE) if SECRET_FILE.exists() or SECRET_FILE.is_symlink() else ""
-        )
-    except ProviderSecretError as exc:
-        raise SystemExit("Provider credential storage is unsafe: " + str(exc)) from exc
+        raise SystemExit("Legacy split provider credentials detected. Reconfigure HUNT AI before using them.")
+    vault_exists = VAULT_FILE.exists() or VAULT_FILE.is_symlink()
+    legacy_exists = SECRET_FILE.exists() or SECRET_FILE.is_symlink()
+    if vault_exists and (legacy_exists or "api_key" in cfg):
+        raise SystemExit("Encrypted vault conflicts with legacy credentials. Resolve the duplicate before use.")
+    if vault_exists:
+        if not local or cfg.get("mode", "local") != "local":
+            raise SystemExit("The encrypted provider vault is local-profile-only; cloud credentials remain disabled.")
+        provider_id = cfg.get("provider", "local_openai_compatible")
+        try:
+            api_key = get_provider_credential(VAULT_FILE, provider_id)
+        except ProviderVaultError as exc:
+            raise SystemExit("Encrypted provider vault blocked the request: " + str(exc)) from exc
+    else:
+        if legacy_exists:
+            raise SystemExit("Legacy plaintext provider.secret is not used for requests. Run provider-vault-import-legacy to encrypt it.")
+        if "api_key" in cfg:
+            raise SystemExit("Legacy inline provider key is not used for requests. Re-run configure and enter the key to encrypt it.")
+        api_key = ""
     return cfg, api_key
+
+
+def _require_controlling_tty():
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
+        os.close(fd)
+    except OSError as exc:
+        raise SystemExit("This credential operation requires an interactive controlling terminal; refusing visible-input fallback.") from exc
+
+
+def _ensure_no_stale_vault_for_no_key(key):
+    if key:
+        return
+    if VAULT_FILE.exists() or VAULT_FILE.is_symlink():
+        raise SystemExit("An encrypted API key is still stored. Run provider-vault-clear before configuring a no-key provider.")
+    if SECRET_FILE.exists() or SECRET_FILE.is_symlink():
+        raise SystemExit("A legacy plaintext API key is still stored. Run provider-key-clear or provider-vault-import-legacy before configuring a no-key provider.")
 
 
 def configure():
@@ -412,7 +441,10 @@ def configure():
     print("For local Ollama, use a localhost URL such as http://127.0.0.1:11434/v1")
     base = input("Base URL: ").strip().rstrip("/")
     model = input("Model name: ").strip()
+    _require_controlling_tty()
     key = getpass.getpass("API key (leave blank for local/no-key provider): ").strip()
+    key_configured = bool(key)
+    _ensure_no_stale_vault_for_no_key(key)
     parsed = urlparse(base)
     local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
     try:
@@ -437,9 +469,10 @@ def configure():
                 json.dump({"base_url": base, "model": model}, stream, indent=2)
                 stream.write("\n")
             if key:
-                write_provider_secret(SECRET_FILE, key)
-            else:
-                clear_provider_secret(SECRET_FILE)
+                if SECRET_FILE.exists() or SECRET_FILE.is_symlink():
+                    raise SystemExit("Legacy plaintext provider key exists. Run provider-vault-import-legacy first.")
+                set_provider_credential(VAULT_FILE, "local_openai_compatible", key)
+                key = None
             os.replace(tmp_name, CONFIG)
             if KEY_FILE.exists():
                 KEY_FILE.unlink()
@@ -450,6 +483,8 @@ def configure():
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
     print("Provider saved locally with private file permissions.")
+    if key_configured:
+        print("API key stored in the age-encrypted provider vault.")
     audit("provider_configured", provider_host=parsed.hostname, model=model)
 
 
@@ -713,6 +748,12 @@ def call_model(context):
         return adapter.parse_response(response_body)
     except (urllib.error.URLError, OSError, KeyError, IndexError, ValueError, TypeError, TimeoutError) as exc:
         raise SystemExit("AI provider request/response failed: " + str(exc))
+    finally:
+        key = None
+        headers.clear()
+        request = None
+        data = b""
+        cfg.pop("api_key", None)
 
 
 def validate_plan(proposal, context):
@@ -1159,48 +1200,135 @@ def release_readiness_v15():
 
 def provider_manager_v1():
     """Show a local, read-only provider catalog and safe config summary."""
-    inventory = build_provider_inventory(CONFIG, SECRET_FILE)
+    inventory = build_provider_inventory(CONFIG, SECRET_FILE, VAULT_FILE)
     print(render_provider_inventory(inventory))
 
 
-def provider_key_set():
-    """Set a provider API key without exposing it in argv or terminal output."""
+def _configured_provider_id(cfg):
+    parsed = urlparse(str(cfg.get("base_url", "")))
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit("Cloud provider credential management remains disabled.")
+    provider_id = cfg.get("provider", "local_openai_compatible")
+    if not isinstance(provider_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", provider_id):
+        raise SystemExit("Configured provider identifier is invalid.")
+    return provider_id
+
+
+def _load_local_provider_config():
     if AI_DIR.is_symlink() or CONFIG.is_symlink() or not CONFIG.is_file():
-        raise SystemExit("Configure a safe provider before storing its API key.")
+        raise SystemExit("A safe local provider configuration is required.")
     if CONFIG.stat().st_mode & 0o077:
         raise SystemExit("Provider configuration permissions are too open.")
     try:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-        if not isinstance(cfg, dict) or cfg.get("mode", "local") != "local":
-            raise SystemExit("Provider key management is staged for local profiles only; cloud setup remains disabled.")
-        base = urlparse(str(cfg.get("base_url", "")))
-        if base.hostname not in {"127.0.0.1", "localhost", "::1"}:
-            raise SystemExit("Provider key management is staged for loopback providers only.")
-        if "api_key" in cfg:
-            raise SystemExit("Legacy inline API key detected. Run configure to migrate it into the private secret file.")
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Provider configuration is unreadable.") from exc
+    if not isinstance(cfg, dict) or cfg.get("mode", "local") != "local":
+        raise SystemExit("Cloud credential management remains disabled.")
+    if "api_key" in cfg:
+        raise SystemExit("Legacy inline API key detected; remove it through the supported migration process before using the vault.")
+    return cfg, _configured_provider_id(cfg)
+
+
+def provider_vault_set():
+    if SECRET_FILE.exists() or SECRET_FILE.is_symlink():
+        raise SystemExit("Legacy plaintext key detected. Run provider-vault-import-legacy.")
+    try:
+        cfg, provider_id = _load_local_provider_config()
+        _require_controlling_tty()
         key = getpass.getpass("Provider API key (input hidden): ").strip()
         if not key:
             raise SystemExit("Empty API key rejected; no changes made.")
-        write_provider_secret(SECRET_FILE, key)
-    except (OSError, ValueError, ProviderSecretError) as exc:
-        raise SystemExit("Could not store provider API key safely: " + str(exc)) from exc
-    print("Provider API key stored in the private credential file.")
-    print("Note: file permissions restrict access; the key is not encrypted at rest.")
-    audit("provider_secret_updated")
+        set_provider_credential(VAULT_FILE, provider_id, key)
+        key = None
+    except (OSError, ValueError, ProviderVaultError) as exc:
+        raise SystemExit("Could not update encrypted provider vault: " + str(exc)) from exc
+    print("Provider API key stored in the age-encrypted vault.")
+    print("The vault remains locked between commands; HUNT prompts for its passphrase when a provider request needs the key.")
+    audit("provider_vault_credential_updated")
+
+
+def provider_vault_import_legacy():
+    if not SECRET_FILE.exists() or SECRET_FILE.is_symlink():
+        raise SystemExit("No safe legacy provider.secret file is available to migrate.")
+    answer = input("Type MIGRATE to encrypt the legacy key and then remove its plaintext file: ").strip()
+    if answer != "MIGRATE":
+        print("Cancelled; legacy credential was not changed.")
+        return
+    try:
+        cfg, provider_id = _load_local_provider_config()
+        key = read_provider_secret(SECRET_FILE)
+        set_provider_credential(VAULT_FILE, provider_id, key)
+        key = None
+        clear_provider_secret(SECRET_FILE)
+    except (OSError, ValueError, ProviderSecretError, ProviderVaultError) as exc:
+        raise SystemExit("Legacy credential migration failed closed: " + str(exc)) from exc
+    print("Legacy key encrypted and plaintext file removed.")
+    print("File deletion cannot guarantee physical erasure from flash storage or backups.")
+    audit("provider_vault_legacy_migrated")
+
+
+def provider_vault_clear():
+    answer = input("Type CLEAR to remove the encrypted credential for the configured local provider: ").strip()
+    if answer != "CLEAR":
+        print("Cancelled; encrypted credential was not changed.")
+        return
+    try:
+        cfg, provider_id = _load_local_provider_config()
+        remove_provider_credential(VAULT_FILE, provider_id)
+    except (OSError, ValueError, ProviderVaultError) as exc:
+        raise SystemExit("Could not clear encrypted provider credential: " + str(exc)) from exc
+    print("Encrypted provider credential removed.")
+    audit("provider_vault_credential_cleared")
+
+
+def provider_vault_status():
+    try:
+        status = vault_status(VAULT_FILE)
+    except ProviderVaultError as exc:
+        raise SystemExit("Provider vault status blocked: " + str(exc)) from exc
+    print("# HUNT AI Provider Vault V3")
+    print("- Encryption: **age passphrase encryption**")
+    print("- Vault configured: **" + str(status["configured"]) + "**")
+    print("- Vault state: **locked**")
+    print("- Persistent plaintext cache: **none**")
+    print("- Cloud provider setup: **disabled**")
+
+
+def provider_vault_unlock():
+    try:
+        provider_ids = verify_vault_unlock(VAULT_FILE)
+    except ProviderVaultError as exc:
+        raise SystemExit("Provider vault unlock failed: " + str(exc)) from exc
+    print("Vault passphrase and ciphertext verified for: " + ", ".join(provider_ids))
+    print("This is a one-command verification. The vault is locked again when this process exits.")
+
+
+def provider_vault_lock():
+    print("Provider vault is locked. HUNT keeps no persistent decrypted-key cache.")
+
+
+def provider_key_set():
+    print("provider-key-set is deprecated; use provider-vault-set for encrypted storage.")
+    provider_vault_set()
 
 
 def provider_key_clear():
-    """Clear the separate provider API key after explicit interactive confirmation."""
-    answer = input("Type CLEAR to remove the stored provider API key: ").strip()
-    if answer != "CLEAR":
-        print("Cancelled; provider API key was not changed.")
+    if SECRET_FILE.exists() or SECRET_FILE.is_symlink():
+        answer = input("Type CLEAR to remove the legacy plaintext provider.secret file: ").strip()
+        if answer != "CLEAR":
+            print("Cancelled; legacy credential was not changed.")
+            return
+        try:
+            clear_provider_secret(SECRET_FILE)
+        except ProviderSecretError as exc:
+            raise SystemExit("Could not clear legacy provider credential: " + str(exc)) from exc
+        print("Legacy plaintext provider credential removed.")
+        print("File deletion cannot guarantee physical erasure from flash storage or backups.")
+        audit("provider_legacy_credential_cleared")
         return
-    try:
-        clear_provider_secret(SECRET_FILE)
-    except ProviderSecretError as exc:
-        raise SystemExit("Could not clear provider API key safely: " + str(exc)) from exc
-    print("Provider API key file cleared.")
-    audit("provider_secret_cleared")
+    print("provider-key-clear is deprecated; use provider-vault-clear.")
+    provider_vault_clear()
 
 
 def list_workspaces_v8():
@@ -1227,7 +1355,7 @@ def inspect_workspace_v8(label, selected_host=None):
 def main():
     args = sys.argv[1:]
     if not args or args[0] in {"-h", "--help", "help"}:
-        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh provider-manager-v1\n  bash ai/hunt-ai.sh provider-key-set\n  bash ai/hunt-ai.sh provider-key-clear\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh release-readiness-v15\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
+        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh provider-manager-v1\n  bash ai/hunt-ai.sh provider-key-set\n  bash ai/hunt-ai.sh provider-key-clear\n  bash ai/hunt-ai.sh provider-vault-set\n  bash ai/hunt-ai.sh provider-vault-import-legacy\n  bash ai/hunt-ai.sh provider-vault-status\n  bash ai/hunt-ai.sh provider-vault-unlock\n  bash ai/hunt-ai.sh provider-vault-lock\n  bash ai/hunt-ai.sh provider-vault-clear\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh release-readiness-v15\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
         return 0
     if args[0] == "configure" and len(args) == 1:
         configure()
@@ -1237,6 +1365,18 @@ def main():
         provider_key_set()
     elif args[0] == "provider-key-clear" and len(args) == 1:
         provider_key_clear()
+    elif args[0] == "provider-vault-set" and len(args) == 1:
+        provider_vault_set()
+    elif args[0] == "provider-vault-import-legacy" and len(args) == 1:
+        provider_vault_import_legacy()
+    elif args[0] == "provider-vault-status" and len(args) == 1:
+        provider_vault_status()
+    elif args[0] == "provider-vault-unlock" and len(args) == 1:
+        provider_vault_unlock()
+    elif args[0] == "provider-vault-lock" and len(args) == 1:
+        provider_vault_lock()
+    elif args[0] == "provider-vault-clear" and len(args) == 1:
+        provider_vault_clear()
     elif args[0] == "analyze" and len(args) == 3:
         analyze_workspace(args[1], args[2])
     elif args[0] == "analyze-v2" and len(args) == 3:

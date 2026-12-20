@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as temp:
     base = pathlib.Path(temp)
     config_path = base / "private" / "ai" / "provider.json"
     config_path.parent.mkdir(parents=True)
+    config_path.parent.chmod(0o700)
     missing = module.build_provider_inventory(config_path)
     assert missing["configuration"]["status"] == "not_configured"
     assert missing["network_checks_performed"] is False
@@ -52,10 +53,22 @@ with tempfile.TemporaryDirectory() as temp:
     separate_inventory = module.build_provider_inventory(config_path, secret_path)
     assert separate_inventory["configuration"]["api_key_configured"] is True
     assert "SEPARATE_SECRET_NEVER_RENDER" not in module.render_provider_inventory(separate_inventory)
+    secret_path.unlink()
+    vault_path = base / "private" / "ai" / "provider-vault.age"
+    vault_path.write_bytes(b"age-encryption.org/v1\\nTEST-CIPHERTEXT")
+    vault_path.chmod(0o600)
+    vault_inventory = module.build_provider_inventory(config_path, secret_path, vault_path)
+    assert vault_inventory["configuration"]["status"] == "configured"
+    assert vault_inventory["configuration"]["api_key_configured"] is True
+    assert vault_inventory["configuration"]["credential_storage"] == "age_encrypted_vault"
+    assert vault_inventory["configuration"]["vault_locked"] is True
+    assert "TEST-CIPHERTEXT" not in module.render_provider_inventory(vault_inventory)
+    write_provider_secret(secret_path, "SEPARATE_SECRET_NEVER_RENDER")
     config["api_key"] = "inline-secret"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     config_path.chmod(0o600)
     assert module.build_provider_inventory(config_path, secret_path)["configuration"]["status"] == "blocked"
+    secret_path.unlink()
     config.pop("api_key")
     assert "Credentials displayed: **No**" in rendered
     assert "Network checks: **No**" in rendered
@@ -78,11 +91,13 @@ with tempfile.TemporaryDirectory() as temp:
     config_path.chmod(0o600)
     assert module.build_provider_inventory(config_path)["configuration"]["status"] == "blocked"
 
+    config.pop("api_key", None)
     config["mode"] = "cloud"
     config["base_url"] = "https://remote.example/v1"
     config["cloud_opt_in"] = False
     config_path.write_text(json.dumps(config), encoding="utf-8")
     config_path.chmod(0o600)
+    assert module.build_provider_inventory(config_path, None, vault_path)["configuration"]["status"] == "blocked"
     cloud = module.build_provider_inventory(config_path)["configuration"]
     assert cloud["status"] == "configured"
     assert cloud["mode"] == "cloud"
