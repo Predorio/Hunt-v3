@@ -35,6 +35,7 @@ from intelligence_v11 import build_report_v11, render_markdown_v11, save_report_
 from intelligence_v12 import build_report_v12, render_markdown_v12, save_report_v12
 from intelligence_v13 import build_report_v13, render_markdown_v13, save_report_v13, record_case_event_v13
 from workspace_hub_v14 import build_workspace_hub_v14, render_workspace_hub_v14, save_workspace_hub_v14
+from release_readiness_v15 import build_release_readiness_v15, render_release_readiness_v15, save_release_readiness_v15
 
 ROOT = Path(os.environ.get("HUNT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 AI_DIR = ROOT / "private" / "ai"
@@ -1104,6 +1105,18 @@ def workspace_hub_v14(label, target):
         print(" -", path.relative_to(ROOT))
 
 
+def release_readiness_v15():
+    """Run a local static architecture and release-readiness audit."""
+    report = build_release_readiness_v15(ROOT)
+    written = save_release_readiness_v15(ROOT, report)
+    print(render_release_readiness_v15(report))
+    print("Saved V15 release-readiness reports:")
+    for path in written:
+        print(" -", path.relative_to(ROOT))
+    if report["readiness_state"] == "blocked":
+        raise SystemExit("V15 static architecture audit is blocked; review failed checks.")
+
+
 def list_workspaces_v8():
     """Discover local workspaces and safe session metadata without target traffic."""
     report = build_workspace_inventory(ROOT)
@@ -1128,7 +1141,7 @@ def inspect_workspace_v8(label, selected_host=None):
 def main():
     args = sys.argv[1:]
     if not args or args[0] in {"-h", "--help", "help"}:
-        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
+        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh release-readiness-v15\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
         return 0
     if args[0] == "configure" and len(args) == 1:
         configure()
@@ -1164,6 +1177,8 @@ def main():
         record_case_v13(args[1], args[2], args[3], args[4], args[5], args[6], args[7:])
     elif args[0] == "workspace-hub-v14" and len(args) == 3:
         workspace_hub_v14(args[1], args[2])
+    elif args[0] == "release-readiness-v15" and len(args) == 1:
+        release_readiness_v15()
     elif args[0] == "record-review-v3" and len(args) >= 7:
         record_workspace_review_v3(args[1], args[2], args[3], args[4], args[5], args[6], args[7:])
     elif args[0] == "plan" and len(args) in {3, 4}:

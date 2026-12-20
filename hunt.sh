@@ -289,6 +289,7 @@ ai_menu() {
   echo "14) Build execution preflight and approval packet (V12, non-executable)"
   echo "15) Manage case remediation lifecycle and generate report (V13, local-only)"
   echo "16) Open integrated workspace workflow hub (V14, local-only)"
+  echo "17) Run final architecture and release-readiness audit (V15, local-only)"
   read -r -p "Choice: " ai_choice
   case "$ai_choice" in
     1)
@@ -404,6 +405,9 @@ ai_menu() {
       ai_label="$AI_SELECTED_LABEL"
       read -r -p "In-scope host: " ai_domain
       bash "$ROOT/ai/hunt-ai.sh" workspace-hub-v14 "$ai_label" "$ai_domain" || echo "V14 workspace hub did not complete."
+      ;;
+    17)
+      bash "$ROOT/ai/hunt-ai.sh" release-readiness-v15 || echo "V15 release-readiness audit found blockers."
       ;;
     *) echo "Invalid choice." ;;
   esac
