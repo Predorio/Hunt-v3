@@ -41,6 +41,7 @@ run_test test-auth-hardening.sh
 run_test test-provider-adapter.sh
 run_test test-provider-transport.sh
 run_test test-gemini-adapter.sh
+run_test test-provider-contract.sh
 run_test test-provider-manager.sh
 run_test test-provider-profiles.sh
 run_test test-provider-runtime.sh
