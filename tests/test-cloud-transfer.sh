@@ -47,6 +47,20 @@ context = {
     },
     "sstimap_candidate_counts": {"unauthenticated": 2, "authenticated": 1},
     "available_actions": [{"module": "xsstrike", "auth": False}],
+    "exact_host_url_count": 9,
+    "exact_host_query_url_count": 2,
+    "exact_host_gf_candidate_counts": {
+        "gf_xss.txt": 3, "gf_sqli.txt": 1, "gf_idor.txt": 4,
+        "gf_ssrf.txt": 0, "gf_redirect.txt": 0, "gf_lfi.txt": 0, "gf_rce.txt": 0,
+    },
+    "tool_readiness": {
+        "xsstrike": {"status": "ready", "candidate_count": 3,
+                     "reason": "/private/tool/path must not be sent"},
+        "dalfox": {"status": "blocked", "candidate_count": 3,
+                   "reason": "missing /private/binary/path"},
+        "sstimap": {"status": "no_candidates", "candidate_count": 0,
+                    "reason": "no candidate URLs"},
+    },
     "api_key": "SECRET_API_KEY",
     "raw_urls": ["https://app.example.com/?token=SECRET_TOKEN"],
 }
@@ -59,6 +73,17 @@ for forbidden in ("SECRET_COOKIE", "private-label", "SECRET_API_KEY",
 assert evidence["target_hostname"] == "app.example.com"
 assert evidence["recon_file_line_counts"]["urls.txt"] == 12
 assert evidence["available_actions"] == [{"module": "xsstrike", "auth": False}]
+aggregates = evidence["analysis_aggregates"]
+assert aggregates["exact_host_url_count"] == 9
+assert aggregates["exact_host_query_url_count"] == 2
+assert aggregates["exact_host_gf_candidate_counts"]["gf_idor.txt"] == 4
+assert aggregates["tool_readiness"]["xsstrike"] == {
+    "status": "ready", "candidate_count": 3
+}
+assert aggregates["tool_readiness"]["dalfox"]["status"] == "blocked"
+assert "/private/tool/path" not in serialized
+assert "/private/binary/path" not in serialized
+assert "reason" not in serialized
 assert "scope_check_passed_for_selected_host" not in serialized
 
 for bad in (
@@ -107,57 +132,71 @@ confirm_cloud_transfer(gemini_config, evidence, input_fn=lambda _: "SEND",
 assert "x-goog-api-key header" in "\\n".join(gemini_preview)
 assert "Authorization header" not in "\\n".join(gemini_preview)
 
-# Verify the real controller request path stops before opening a network
-# connection when the operator does not approve the exact preview.
+# Exercise the controller's real saved-profile + versioned-consent route.
+# A cancelled preview must stop before budget reservation, vault access or network.
 spec = importlib.util.spec_from_file_location("hunt_ai_cloud_test", root / "ai" / "hunt-ai.py")
 controller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(controller)
-controller.load_config = lambda: ({**config, "base_url": "https://provider.example/v1",
-                                   "api_key": "SECRET_API_KEY"}, "SECRET_API_KEY")
-controller.urllib.request.build_opener = lambda *a, **k: (_ for _ in ()).throw(
-    AssertionError("network opener was created after preview cancellation"))
-with mock.patch("builtins.input", return_value="CANCEL"), contextlib.redirect_stdout(io.StringIO()):
+from provider_profiles import save_cloud_profile
+import tempfile
+
+with tempfile.TemporaryDirectory() as state_temp:
+    state_dir = pathlib.Path(state_temp)
+    state_dir.chmod(0o700)
+    controller.AI_DIR = state_dir
+    controller.PROFILE_FILE = state_dir / "provider-profiles.json"
+    controller.CLOUD_CONSENT_FILE = state_dir / "cloud-consent.json"
+    controller.CLOUD_SELECTION_FILE = state_dir / "cloud-selection.json"
+    controller.CLOUD_VAULT_FILE = state_dir / "provider-cloud-vault.age"
+    controller.CLOUD_BUDGET_FILE = state_dir / "cloud-budget.sqlite3"
+    save_cloud_profile(controller.PROFILE_FILE, "groq", "llama-3.3-70b-versatile")
+    consent = {
+        "version": controller.CONSENT_VERSION, "enabled": True,
+        "provider_id": "groq", "model": "llama-3.3-70b-versatile",
+    }
+    selection = {"provider_id": "groq", "model": "llama-3.3-70b-versatile"}
+    controller.CLOUD_CONSENT_FILE.write_text(json.dumps(consent), encoding="utf-8")
+    controller.CLOUD_CONSENT_FILE.chmod(0o600)
+    controller.CLOUD_SELECTION_FILE.write_text(json.dumps(selection), encoding="utf-8")
+    controller.CLOUD_SELECTION_FILE.chmod(0o600)
+    assert controller.load_cloud_request_config()["provider"] == "groq"
+    controller._read_controlling_tty = lambda prompt: "CANCEL"
+    controller._write_controlling_tty = lambda message: None
     try:
         controller.call_model(context)
     except SystemExit as exc:
         assert "cancelled" in str(exc).lower()
     else:
-        raise AssertionError("controller did not stop on preview cancellation")
+        raise AssertionError("saved-consent cloud route did not stop at cancelled preview")
+    assert not controller.CLOUD_BUDGET_FILE.exists(), "cancelled preview reserved cloud budget"
+    assert not controller.CLOUD_VAULT_FILE.exists(), "cancelled preview accessed/created cloud vault"
 
-# Legacy remote HTTPS configurations must be classified as cloud and
-# rejected without opt-in; they must not inherit the local default.
-controller.load_config = lambda: ({"base_url": "https://provider.example/v1",
-                                   "model": "test-model"}, "")
-try:
-    controller.call_model(context)
-except SystemExit as exc:
-    assert "policy blocked" in str(exc).lower()
-else:
-    raise AssertionError("legacy remote configuration bypassed cloud opt-in")
+    # Revoke consent, then prove legacy remote provider configuration cannot bypass it.
+    consent["enabled"] = False
+    controller.CLOUD_CONSENT_FILE.write_text(json.dumps(consent), encoding="utf-8")
+    controller.CLOUD_CONSENT_FILE.chmod(0o600)
+    controller.load_config = lambda: ({**config, "base_url": "https://provider.example/v1",
+                                       "api_key": "SECRET_API_KEY"}, "SECRET_API_KEY")
+    try:
+        controller.call_model(context)
+    except SystemExit as exc:
+        assert "saved cloud profile" in str(exc).lower()
+        assert "explicit" in str(exc).lower()
+    else:
+        raise AssertionError("legacy remote configuration bypassed saved consent route")
 
-# Explicit local mode cannot point at a remote endpoint, and cloud mode
-# cannot disguise a loopback endpoint.
+# Remote endpoints configured in local/hybrid mode must also fail closed.
 for invalid_mode_config in (
     {"mode": "local", "base_url": "https://provider.example/v1", "model": "test-model"},
-    {"mode": "cloud", "base_url": "http://127.0.0.1:11434/v1", "model": "test-model"},
+    {"mode": "hybrid", "base_url": "https://provider.example/v1", "model": "test-model"},
 ):
     controller.load_config = lambda cfg=invalid_mode_config: (cfg, "")
     try:
         controller.call_model(context)
-    except SystemExit:
-        pass
+    except SystemExit as exc:
+        assert "saved cloud profile" in str(exc).lower()
     else:
-        raise AssertionError("provider mode/endpoint mismatch was accepted")
-
-# Unknown provider modes fail closed before network setup.
-controller.load_config = lambda: ({"mode": "hybrid", "base_url": "https://provider.example/v1",
-                                   "model": "test-model"}, "")
-try:
-    controller.call_model(context)
-except SystemExit as exc:
-    assert "unsupported" in str(exc).lower()
-else:
-    raise AssertionError("unsupported provider mode was accepted")
+        raise AssertionError("remote provider configuration bypassed cloud consent")
 
 print("HUNT AI cloud transfer gate tests passed")
 PY

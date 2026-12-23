@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import shutil
+import stat
 import sys
 import time
 import urllib.error
@@ -37,7 +38,8 @@ from intelligence_v13 import build_report_v13, render_markdown_v13, save_report_
 from workspace_hub_v14 import build_workspace_hub_v14, render_workspace_hub_v14, save_workspace_hub_v14
 from release_readiness_v15 import build_release_readiness_v15, render_release_readiness_v15, save_release_readiness_v15
 from provider_adapter import adapter_for_config
-from provider_policy import ProviderPolicyError
+from provider_policy import ProviderPolicyError, CONSENT_VERSION
+from cloud_request_pipeline import call_cloud_request, CloudPipelineError
 from cloud_transfer import build_cloud_evidence, confirm_cloud_transfer
 from provider_manager import build_provider_inventory, render_provider_inventory
 from provider_secrets import (ProviderSecretError, read_provider_secret, clear_provider_secret)
@@ -52,6 +54,9 @@ SECRET_FILE = AI_DIR / "provider.secret"  # legacy permission-restricted file; m
 VAULT_FILE = AI_DIR / "provider-vault.age"
 PROFILE_FILE = AI_DIR / "provider-profiles.json"
 CLOUD_VAULT_FILE = AI_DIR / "provider-cloud-vault.age"
+CLOUD_SELECTION_FILE = AI_DIR / "cloud-selection.json"
+CLOUD_CONSENT_FILE = AI_DIR / "cloud-consent.json"
+CLOUD_BUDGET_FILE = AI_DIR / "cloud-budget.sqlite3"
 PLANS = AI_DIR / "plans"
 AUDIT = AI_DIR / "audit.jsonl"
 ALLOWED_MODULES = {"xsstrike", "dalfox", "sstimap"}
@@ -422,6 +427,30 @@ def load_config():
     return cfg, api_key
 
 
+def _write_controlling_tty(message):
+    try:
+        fd = os.open("/dev/tty", os.O_WRONLY | getattr(os, "O_NOCTTY", 0))
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(str(message) + "\n")
+            stream.flush()
+    except OSError as exc:
+        raise SystemExit("Cloud preview requires an interactive controlling terminal.") from exc
+
+
+def _read_controlling_tty(prompt):
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
+        with os.fdopen(fd, "r+", encoding="utf-8") as stream:
+            stream.write(prompt)
+            stream.flush()
+            line = stream.readline()
+        if line.endswith("\n"):
+            line = line[:-1]
+        return line
+    except OSError as exc:
+        raise SystemExit("Cloud confirmation requires an interactive controlling terminal.") from exc
+
+
 def _require_controlling_tty():
     try:
         fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
@@ -682,28 +711,28 @@ def read_bounded_response(response, deadline, max_bytes=1024 * 1024, socket_obj=
 
 
 def call_model(context):
+    # Cloud mode is entered only through a separately stored, versioned opt-in.
+    cloud_config = load_cloud_request_config()
+    if cloud_config is not None:
+        try:
+            return call_cloud_request(
+                context, cloud_config, PROFILE_FILE, CLOUD_VAULT_FILE,
+                CLOUD_BUDGET_FILE, input_fn=_read_controlling_tty,
+                output_fn=_write_controlling_tty,
+                stop_file=configured_stop_file(),
+            )
+        except (CloudPipelineError, ValueError, OSError) as exc:
+            raise SystemExit("Cloud AI request blocked: " + str(exc)) from None
+
     cfg, key = load_config()
     provider_host = urlparse(cfg["base_url"]).hostname
     endpoint_is_local = provider_host in {"127.0.0.1", "localhost", "::1"}
-    # Legacy remote HTTPS configurations are cloud by definition and must
-    # never bypass the explicit opt-in and per-request preview gate.
-    mode = cfg.get("mode")
-    if mode is None:
-        mode = "local" if endpoint_is_local else "cloud"
-    if mode == "local" and not endpoint_is_local:
-        raise SystemExit("Local provider mode requires a loopback provider endpoint.")
-    if mode == "cloud" and endpoint_is_local:
-        raise SystemExit("Cloud provider mode requires a remote HTTPS provider endpoint.")
-    cloud_evidence_json = None
-    if mode == "cloud":
-        try:
-            cloud_evidence = build_cloud_evidence(cfg, context)
-            cloud_evidence_json = confirm_cloud_transfer(cfg, cloud_evidence)
-        except ProviderPolicyError as exc:
-            raise SystemExit("Cloud provider policy blocked the request: " + str(exc))
-        context = cloud_evidence
-    elif mode != "local":
-        raise SystemExit("Unsupported AI provider mode; refusing provider request.")
+    if cfg.get("mode", "local") != "local" or not endpoint_is_local:
+        raise SystemExit(
+            "Remote AI providers require a saved cloud profile and explicit "
+            "provider-cloud-consent enable. HUNT will not use a remote endpoint "
+            "through the local provider configuration."
+        )
     if context.get("analysis_only") is True:
         system = (
             "You are HUNT AI performing read-only analysis of aggregate local recon metadata. "
@@ -731,7 +760,7 @@ def call_model(context):
         )
     payload = {"model": cfg["model"], "temperature": 0.1,
                "messages": [{"role": "system", "content": system},
-                            {"role": "user", "content": (cloud_evidence_json if cloud_evidence_json is not None else json.dumps(context))}],
+                            {"role": "user", "content": json.dumps(context)}],
                "response_format": {"type": "json_object"}}
     data = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
@@ -1005,7 +1034,7 @@ def analyze_workspace(label, target):
             raise SystemExit("Analysis-only provider unexpectedly proposed executable actions.")
         ai_summary = proposal["summary"]
     except SystemExit as exc:
-        print("Ollama commentary unavailable; deterministic analysis is still complete: "
+        print("AI commentary unavailable; deterministic analysis is still complete: "
               + terminal_safe(exc), file=sys.stderr)
 
     written = save_report(ROOT, label, report, ai_summary)
@@ -1272,6 +1301,181 @@ def provider_vault_set():
     audit("provider_vault_credential_updated")
 
 
+def _write_private_cloud_state(path, document):
+    """Atomically write small, non-secret cloud selection/consent metadata."""
+    path = Path(path)
+    if path.parent != AI_DIR or path.is_symlink():
+        raise SystemExit("Private cloud state path is unsafe.")
+    for item in (AI_DIR, *AI_DIR.parents):
+        if item.is_symlink():
+            raise SystemExit("Private cloud state path must not contain symlinks.")
+    AI_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(AI_DIR, 0o700)
+    if stat.S_IMODE(AI_DIR.stat().st_mode) != 0o700:
+        raise SystemExit("Private cloud state directory permissions are unsafe.")
+    lock_path = AI_DIR / "cloud-state.lock"
+    lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
+            raise SystemExit("Private cloud state lock is unsafe.")
+        os.fchmod(lock_fd, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        fd, temp_name = tempfile.mkstemp(prefix="cloud-state.", suffix=".tmp", dir=str(AI_DIR))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(document, stream, sort_keys=True, separators=(",", ":"))
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_name, path)
+            dir_fd = os.open(str(AI_DIR), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        finally:
+            if os.path.exists(temp_name):
+                os.unlink(temp_name)
+    except OSError as exc:
+        raise SystemExit("Could not safely update private cloud state.") from exc
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
+def _read_private_cloud_state(path):
+    path = Path(path)
+    if path.parent != AI_DIR or path.is_symlink():
+        raise SystemExit("Private cloud state path is unsafe.")
+    for item in (AI_DIR, *AI_DIR.parents):
+        if item.is_symlink():
+            raise SystemExit("Private cloud state path must not contain symlinks.")
+    if not path.exists():
+        return None
+    try:
+        directory_info = AI_DIR.lstat()
+        if (not stat.S_ISDIR(directory_info.st_mode)
+                or stat.S_IMODE(directory_info.st_mode) != 0o700):
+            raise SystemExit("Private cloud state directory permissions are unsafe.")
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_size <= 0 or info.st_size > 8192):
+            raise SystemExit("Private cloud state file permissions or size are unsafe.")
+        def no_duplicate_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate field")
+                result[key] = value
+            return result
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=no_duplicate_pairs)
+    except (OSError, UnicodeError, ValueError, TypeError) as exc:
+        raise SystemExit("Private cloud state file is unreadable or malformed.") from exc
+    if not isinstance(value, dict):
+        raise SystemExit("Private cloud state schema is invalid.")
+    return value
+
+
+def load_cloud_request_config():
+    """Return a fixed-profile cloud config only when explicit consent is active."""
+    consent = _read_private_cloud_state(CLOUD_CONSENT_FILE)
+    if consent is None:
+        return None
+    if set(consent) != {"version", "enabled", "provider_id", "model"} or consent.get("version") != CONSENT_VERSION:
+        raise SystemExit("Cloud consent record is invalid or outdated; review and renew consent.")
+    if type(consent.get("enabled")) is not bool:
+        raise SystemExit("Cloud consent state is invalid.")
+    if consent["enabled"] is False:
+        return None
+    selection = _read_private_cloud_state(CLOUD_SELECTION_FILE)
+    if (not isinstance(selection, dict) or set(selection) != {"provider_id", "model"}
+            or not isinstance(selection.get("provider_id"), str)
+            or not isinstance(selection.get("model"), str)):
+        raise SystemExit("Cloud consent is enabled but no valid provider profile is selected.")
+    if (consent.get("provider_id") != selection["provider_id"]
+            or consent.get("model") != selection["model"]):
+        raise SystemExit("Cloud consent is not bound to the currently selected provider and model; renew consent.")
+    try:
+        profile = get_cloud_profile(PROFILE_FILE, selection["provider_id"])
+    except ProviderProfileError as exc:
+        raise SystemExit("Selected cloud provider profile is unavailable: " + str(exc)) from exc
+    if profile.get("model") != selection["model"]:
+        raise SystemExit("Selected cloud model no longer matches its saved provider profile.")
+    if profile["provider_id"] == "gemini" and not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", profile["model"]):
+        raise SystemExit("Selected Gemini model ID is invalid for the fixed adapter.")
+    return {
+        **profile,
+        "provider": profile["provider_id"],
+        "mode": "cloud",
+        "cloud_opt_in": True,
+        "consent_version": CONSENT_VERSION,
+    }
+
+
+def provider_cloud_consent(action):
+    if action not in {"enable", "disable"}:
+        raise SystemExit("Cloud consent action must be enable or disable.")
+    if action == "enable":
+        selection = _read_private_cloud_state(CLOUD_SELECTION_FILE)
+        if (not isinstance(selection, dict) or set(selection) != {"provider_id", "model"}):
+            raise SystemExit("Configure a cloud provider profile before enabling cloud consent.")
+        try:
+            profile = get_cloud_profile(PROFILE_FILE, selection["provider_id"])
+        except ProviderProfileError as exc:
+            raise SystemExit("Cloud provider selection is invalid: " + str(exc)) from exc
+        if profile.get("model") != selection["model"]:
+            raise SystemExit("Cloud provider selection does not match its saved model.")
+        if profile["provider_id"] == "gemini" and not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", profile["model"]):
+            raise SystemExit("Selected Gemini model ID is invalid for the fixed adapter.")
+        # Vault presence is global: a different provider's key must not
+        # satisfy this selection. Unlock once and verify the exact provider ID.
+        selected_credential = None
+        try:
+            selected_credential = get_provider_credential(
+                CLOUD_VAULT_FILE, profile["provider_id"]
+            )
+            if not isinstance(selected_credential, str) or not selected_credential.strip():
+                raise ProviderVaultError("selected provider credential is empty")
+        except ProviderVaultError as exc:
+            raise SystemExit(
+                "Store the selected provider API key in the encrypted cloud vault before enabling consent: "
+                + str(exc)
+            ) from exc
+        finally:
+            # Python cannot guarantee erasure of immutable string copies.
+            selected_credential = None
+        _write_controlling_tty("CLOUD AI CONSENT")
+        _write_controlling_tty("Provider: " + CLOUD_PROVIDERS[profile["provider_id"]]["name"])
+        _write_controlling_tty("Model: " + profile["model"])
+        _write_controlling_tty("Only minimized aggregate evidence shown in a per-request preview may leave this device.")
+        _write_controlling_tty("Cookies, tokens, credentials, encrypted sessions, raw URLs and local paths are excluded.")
+        _write_controlling_tty("The provider may retain or process submitted data under its own policies.")
+        _write_controlling_tty("HUNT locally limits usage to 10 requests per UTC month and 2048 output tokens per request.")
+        _write_controlling_tty("This is not a provider billing cap. No monetary spending ceiling is configured; provider charges may apply.")
+        if _read_controlling_tty("Type ENABLE CLOUD to record this versioned opt-in: ") != "ENABLE CLOUD":
+            print("Cancelled; cloud consent remains disabled.")
+            return
+        _write_private_cloud_state(CLOUD_CONSENT_FILE, {
+            "version": CONSENT_VERSION, "enabled": True,
+            "provider_id": profile["provider_id"], "model": profile["model"],
+        })
+        print("Cloud consent enabled. Every request still requires its own exact SEND confirmation.")
+        audit("cloud_consent_enabled", provider=profile["provider_id"], model=profile["model"],
+              consent_version=CONSENT_VERSION)
+        return
+
+    if _read_controlling_tty("Type DISABLE CLOUD to revoke cloud inference consent: ") != "DISABLE CLOUD":
+        print("Cancelled; cloud consent was not changed.")
+        return
+    _write_private_cloud_state(CLOUD_CONSENT_FILE, {
+        "version": CONSENT_VERSION, "enabled": False,
+        "provider_id": None, "model": None,
+    })
+    print("Cloud consent disabled. HUNT will use the configured local provider.")
+    audit("cloud_consent_disabled", consent_version=CONSENT_VERSION)
+
+
 def provider_cloud_profile_set(provider_id):
     if provider_id not in CLOUD_PROVIDERS:
         raise SystemExit("Supported cloud profile IDs: gemini, groq, openrouter.")
@@ -1281,16 +1485,26 @@ def provider_cloud_profile_set(provider_id):
     print("Endpoint:", provider["base_url"])
     print("This stores only the selected provider and exact model ID.")
     print("It does not send a request, activate cloud inference, or grant cloud consent.")
-    print("A later integration stage will require a data-transfer preview and exact SEND confirmation for each request.")
+    print("Cloud inference remains disabled until versioned consent is explicitly enabled.")
+    print("Every request requires a minimized evidence preview and exact SEND confirmation.")
     model = input("Exact model ID: ").strip()
+    if provider_id == "gemini" and not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", model):
+        raise SystemExit("Gemini model ID must contain only letters, digits, dots, underscores or hyphens.")
     if input("Type CONFIGURE to save this cloud profile: ").strip() != "CONFIGURE":
         print("Cancelled; no cloud profile was changed.")
         return
+    _write_private_cloud_state(CLOUD_CONSENT_FILE, {
+        "version": CONSENT_VERSION, "enabled": False,
+        "provider_id": provider_id, "model": model,
+    })
     try:
         save_cloud_profile(PROFILE_FILE, provider_id, model)
-    except ProviderProfileError as exc:
-        raise SystemExit("Cloud provider profile was not saved: " + str(exc)) from exc
-    print("Cloud profile saved. Cloud inference remains disabled.")
+        _write_private_cloud_state(CLOUD_SELECTION_FILE, {
+            "provider_id": provider_id, "model": model,
+        })
+    except (ProviderProfileError, SystemExit) as exc:
+        raise SystemExit("Cloud provider profile was not saved or selected: " + str(exc)) from exc
+    print("Cloud profile saved and selected. Cloud inference remains disabled.")
     audit("cloud_provider_profile_configured", provider=provider_id, model=model)
 
 
@@ -1301,8 +1515,10 @@ def provider_cloud_profile_list():
         raise SystemExit("Cloud provider profile inventory blocked: " + str(exc)) from exc
     print("# HUNT AI Cloud Provider Profiles")
     print("- Network requests: **No**")
-    print("- Cloud inference: **Disabled**")
+    print("- Provider requests from this inventory: **None**")
     print("- Credentials displayed or decrypted: **No**")
+    consent = _read_private_cloud_state(CLOUD_CONSENT_FILE)
+    print("- Cloud consent: **" + ("enabled" if consent and consent.get("enabled") is True else "disabled") + "**")
     if not profiles:
         print("No cloud profiles configured.")
         return
@@ -1325,7 +1541,7 @@ def provider_cloud_key_set(provider_id):
     except (OSError, ValueError, ProviderVaultError, ProviderProfileError) as exc:
         raise SystemExit("Could not store cloud credential: " + str(exc)) from exc
     print("Cloud API key stored in the age-encrypted vault for " + provider_id + ".")
-    print("No cloud request was made; cloud inference remains disabled.")
+    print("No cloud request was made; the existing consent state is unchanged.")
     audit("cloud_provider_credential_updated", provider=provider_id)
 
 
@@ -1339,7 +1555,9 @@ def provider_cloud_vault_status():
     print("- Separate from local Ollama vault: **Yes**")
     print("- Vault configured: **" + str(status["configured"]) + "**")
     print("- Vault state: **locked**")
-    print("- Cloud inference: **disabled**")
+    consent = _read_private_cloud_state(CLOUD_CONSENT_FILE)
+    print("- Cloud consent: **" + ("enabled" if consent and consent.get("enabled") is True else "disabled") + "**")
+    print("- Per-request SEND confirmation: **Required**")
 
 
 def provider_cloud_key_clear(provider_id):
@@ -1491,6 +1709,8 @@ def main():
         provider_cloud_profile_set(args[1])
     elif args[0] == "provider-cloud-profile-list" and len(args) == 1:
         provider_cloud_profile_list()
+    elif args[0] == "provider-cloud-consent" and len(args) == 2:
+        provider_cloud_consent(args[1])
     elif args[0] == "provider-cloud-key-set" and len(args) == 2:
         provider_cloud_key_set(args[1])
     elif args[0] == "provider-cloud-key-clear" and len(args) == 2:
