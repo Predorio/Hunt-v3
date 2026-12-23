@@ -42,6 +42,7 @@ from cloud_transfer import build_cloud_evidence, confirm_cloud_transfer
 from provider_manager import build_provider_inventory, render_provider_inventory
 from provider_secrets import (ProviderSecretError, read_provider_secret, clear_provider_secret)
 from provider_vault import (ProviderVaultError, get_provider_credential, set_provider_credential, remove_provider_credential, vault_status, verify_vault_unlock)
+from provider_profiles import (CLOUD_PROVIDERS, ProviderProfileError, save_cloud_profile, list_cloud_profiles, get_cloud_profile)
 
 ROOT = Path(os.environ.get("HUNT_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 AI_DIR = ROOT / "private" / "ai"
@@ -49,6 +50,8 @@ CONFIG = AI_DIR / "provider.json"
 KEY_FILE = AI_DIR / "provider.key"  # legacy key file; never used with new config
 SECRET_FILE = AI_DIR / "provider.secret"  # legacy permission-restricted file; migration only
 VAULT_FILE = AI_DIR / "provider-vault.age"
+PROFILE_FILE = AI_DIR / "provider-profiles.json"
+CLOUD_VAULT_FILE = AI_DIR / "provider-cloud-vault.age"
 PLANS = AI_DIR / "plans"
 AUDIT = AI_DIR / "audit.jsonl"
 ALLOWED_MODULES = {"xsstrike", "dalfox", "sstimap"}
@@ -1248,6 +1251,92 @@ def provider_vault_set():
     audit("provider_vault_credential_updated")
 
 
+def provider_cloud_profile_set(provider_id):
+    if provider_id not in CLOUD_PROVIDERS:
+        raise SystemExit("Supported cloud profile IDs: groq, openrouter.")
+    provider = CLOUD_PROVIDERS[provider_id]
+    print("HUNT AI cloud profile setup — configuration only")
+    print("Provider:", provider["name"])
+    print("Endpoint:", provider["base_url"])
+    print("This stores only the selected provider and exact model ID.")
+    print("It does not send a request, activate cloud inference, or grant cloud consent.")
+    print("A later integration stage will require a data-transfer preview and exact SEND confirmation for each request.")
+    model = input("Exact model ID: ").strip()
+    if input("Type CONFIGURE to save this cloud profile: ").strip() != "CONFIGURE":
+        print("Cancelled; no cloud profile was changed.")
+        return
+    try:
+        save_cloud_profile(PROFILE_FILE, provider_id, model)
+    except ProviderProfileError as exc:
+        raise SystemExit("Cloud provider profile was not saved: " + str(exc)) from exc
+    print("Cloud profile saved. Cloud inference remains disabled.")
+    audit("cloud_provider_profile_configured", provider=provider_id, model=model)
+
+
+def provider_cloud_profile_list():
+    try:
+        profiles = list_cloud_profiles(PROFILE_FILE)
+    except ProviderProfileError as exc:
+        raise SystemExit("Cloud provider profile inventory blocked: " + str(exc)) from exc
+    print("# HUNT AI Cloud Provider Profiles")
+    print("- Network requests: **No**")
+    print("- Cloud inference: **Disabled**")
+    print("- Credentials displayed or decrypted: **No**")
+    if not profiles:
+        print("No cloud profiles configured.")
+        return
+    for profile in profiles:
+        print("- " + profile["name"] + " (" + profile["provider_id"] + ")")
+        print("  Model: " + profile["model"])
+        print("  Endpoint: " + profile["base_url"])
+        print("  Credential store: encrypted vault (presence not inspected)")
+
+
+def provider_cloud_key_set(provider_id):
+    try:
+        get_cloud_profile(PROFILE_FILE, provider_id)
+        _require_controlling_tty()
+        key = getpass.getpass("Cloud API key (input hidden): ").strip()
+        if not key:
+            raise SystemExit("Empty API key rejected; no changes made.")
+        set_provider_credential(CLOUD_VAULT_FILE, provider_id, key)
+        key = None
+    except (OSError, ValueError, ProviderVaultError, ProviderProfileError) as exc:
+        raise SystemExit("Could not store cloud credential: " + str(exc)) from exc
+    print("Cloud API key stored in the age-encrypted vault for " + provider_id + ".")
+    print("No cloud request was made; cloud inference remains disabled.")
+    audit("cloud_provider_credential_updated", provider=provider_id)
+
+
+def provider_cloud_vault_status():
+    try:
+        status = vault_status(CLOUD_VAULT_FILE)
+    except ProviderVaultError as exc:
+        raise SystemExit("Cloud credential vault status blocked: " + str(exc)) from exc
+    print("# HUNT AI Cloud Credential Vault")
+    print("- Encryption: **age passphrase encryption**")
+    print("- Separate from local Ollama vault: **Yes**")
+    print("- Vault configured: **" + str(status["configured"]) + "**")
+    print("- Vault state: **locked**")
+    print("- Cloud inference: **disabled**")
+
+
+def provider_cloud_key_clear(provider_id):
+    try:
+        get_cloud_profile(PROFILE_FILE, provider_id)
+    except ProviderProfileError as exc:
+        raise SystemExit("Cloud provider credential clear blocked: " + str(exc)) from exc
+    if input("Type CLEAR to remove the encrypted credential for " + provider_id + ": ").strip() != "CLEAR":
+        print("Cancelled; cloud credential was not changed.")
+        return
+    try:
+        remove_provider_credential(CLOUD_VAULT_FILE, provider_id)
+    except ProviderVaultError as exc:
+        raise SystemExit("Could not clear cloud credential: " + str(exc)) from exc
+    print("Encrypted cloud credential removed for " + provider_id + ".")
+    audit("cloud_provider_credential_cleared", provider=provider_id)
+
+
 def provider_vault_import_legacy():
     if not SECRET_FILE.exists() or SECRET_FILE.is_symlink():
         raise SystemExit("No safe legacy provider.secret file is available to migrate.")
@@ -1292,7 +1381,7 @@ def provider_vault_status():
     print("- Vault configured: **" + str(status["configured"]) + "**")
     print("- Vault state: **locked**")
     print("- Persistent plaintext cache: **none**")
-    print("- Cloud provider setup: **disabled**")
+    print("- Cloud profiles: **configuration supported; inference disabled**")
 
 
 def provider_vault_unlock():
@@ -1355,7 +1444,7 @@ def inspect_workspace_v8(label, selected_host=None):
 def main():
     args = sys.argv[1:]
     if not args or args[0] in {"-h", "--help", "help"}:
-        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh provider-manager-v1\n  bash ai/hunt-ai.sh provider-key-set\n  bash ai/hunt-ai.sh provider-key-clear\n  bash ai/hunt-ai.sh provider-vault-set\n  bash ai/hunt-ai.sh provider-vault-import-legacy\n  bash ai/hunt-ai.sh provider-vault-status\n  bash ai/hunt-ai.sh provider-vault-unlock\n  bash ai/hunt-ai.sh provider-vault-lock\n  bash ai/hunt-ai.sh provider-vault-clear\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh release-readiness-v15\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
+        print("Usage:\n  bash ai/hunt-ai.sh configure\n  bash ai/hunt-ai.sh provider-manager-v1\n  bash ai/hunt-ai.sh provider-key-set\n  bash ai/hunt-ai.sh provider-key-clear\n  bash ai/hunt-ai.sh provider-vault-set\n  bash ai/hunt-ai.sh provider-vault-import-legacy\n  bash ai/hunt-ai.sh provider-vault-status\n  bash ai/hunt-ai.sh provider-vault-unlock\n  bash ai/hunt-ai.sh provider-vault-lock\n  bash ai/hunt-ai.sh provider-vault-clear\n  bash ai/hunt-ai.sh provider-cloud-profile-set <groq|openrouter>\n  bash ai/hunt-ai.sh provider-cloud-profile-list\n  bash ai/hunt-ai.sh provider-cloud-key-set <groq|openrouter>\n  bash ai/hunt-ai.sh provider-cloud-key-clear <groq|openrouter>\n  bash ai/hunt-ai.sh provider-cloud-vault-status\n  bash ai/hunt-ai.sh analyze <label> <in-scope-domain>\n  bash ai/hunt-ai.sh analyze-v2 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh review-v3 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh record-review-v3 <label> <in-scope-domain> <candidate-id> <status> <reviewer> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh evidence-v4 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh evidence-v5 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh dashboard-v6 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-dossier-v7 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh workspaces-v8\n  bash ai/hunt-ai.sh workspace-v8 <label> [host-filter]\n  bash ai/hunt-ai.sh readiness-v9 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh orchestrate-v10 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh assessment-plan-v11 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh execution-preflight-v12 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-report-v13 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh case-update-v13 <label> <in-scope-domain> <candidate-id> <status> <owner> <note> [evidence-ref ...]\n  bash ai/hunt-ai.sh workspace-hub-v14 <label> <in-scope-domain>\n  bash ai/hunt-ai.sh release-readiness-v15\n  bash ai/hunt-ai.sh plan <label> <in-scope-domain> [--auth]\n  bash ai/hunt-ai.sh execute <plan-id>")
         return 0
     if args[0] == "configure" and len(args) == 1:
         configure()
@@ -1377,6 +1466,16 @@ def main():
         provider_vault_lock()
     elif args[0] == "provider-vault-clear" and len(args) == 1:
         provider_vault_clear()
+    elif args[0] == "provider-cloud-profile-set" and len(args) == 2:
+        provider_cloud_profile_set(args[1])
+    elif args[0] == "provider-cloud-profile-list" and len(args) == 1:
+        provider_cloud_profile_list()
+    elif args[0] == "provider-cloud-key-set" and len(args) == 2:
+        provider_cloud_key_set(args[1])
+    elif args[0] == "provider-cloud-key-clear" and len(args) == 2:
+        provider_cloud_key_clear(args[1])
+    elif args[0] == "provider-cloud-vault-status" and len(args) == 1:
+        provider_cloud_vault_status()
     elif args[0] == "analyze" and len(args) == 3:
         analyze_workspace(args[1], args[2])
     elif args[0] == "analyze-v2" and len(args) == 3:

@@ -1,10 +1,11 @@
 # HUNT AI cloud-transfer security policy primitives
 
-**Status: experimental cloud controller gate, read-only provider catalog, and age-encrypted local credential vault implemented; cloud provider setup remains disabled.**
+**Status: experimental cloud transfer gate, local and cloud age-encrypted credential vaults, and fixed Groq/OpenRouter profile setup implemented; cloud inference remains disabled.**
 
-This module establishes reusable fail-closed checks for a future cloud
-provider manager. It does not enable cloud inference, send network requests,
-store provider credentials, or grant written authorization to assess a target.
+This policy module establishes reusable fail-closed checks for cloud requests.
+The profile manager can store fixed-endpoint metadata and encrypted cloud
+credentials, but no cloud inference request is enabled by the current CLI.
+Nothing here grants written authorization to assess a target.
 
 ## Required controller behaviour
 
@@ -43,7 +44,7 @@ share. Provider integrations must use narrow, purpose-built evidence
 allowlists and show a preview before transmission. New secret formats and
 provider-specific metadata may require additional rules.
 
-The `provider-manager-v1` command displays the built-in provider catalog and a safe summary of the current configuration. It performs no network checks and never displays API keys. Provider Manager V2 isolates API keys in `private/ai/provider.secret`, with mode-0600 file permissions and mode-0700 directory permissions; hidden terminal input is used and keys are never accepted in argv. This is permission-restricted storage, not encryption at rest. Cloud providers remain catalog-only; cloud setup, encrypted credential vaulting, quota handling, and provider-specific testing remain future work.
+The `provider-manager-v1` command displays the built-in provider catalog and a safe summary of the active local configuration. It performs no network checks and never displays API keys. Provider Manager V2 introduced a permission-restricted legacy `private/ai/provider.secret` file; this format is not encrypted at rest and is retained only for explicit migration compatibility. New local credentials use the age-encrypted local vault. Groq and OpenRouter profile metadata and keys can now be configured in separate cloud-only stores, but cloud inference, quota handling, and provider-specific request integration remain future work.
 
 
 ## Provider Manager V3 — encrypted local credential vault
@@ -62,10 +63,10 @@ persistent plaintext cache or indefinite unlocked state. The explicit
 unlock command is a one-command passphrase/ciphertext verification; lock is
 the default state between commands.
 
-The V3 vault does not enable cloud providers. Only the currently configured
-loopback provider profile can be assigned a key. Provider inventory never
-decrypts the vault and displays only credential-presence and locked-state
-metadata. A legacy V2 plaintext key can be migrated only through an explicit
+The V3 local vault does not enable cloud inference. It remains dedicated to
+the configured loopback provider. Cloud profiles and credentials use a
+separate metadata registry and a separate encrypted vault. Provider inventory
+never decrypts either vault. A legacy V2 plaintext key can be migrated only through an explicit
 `MIGRATE` confirmation; encryption must succeed before the old file is
 removed. File deletion is not guaranteed secure erasure on flash storage.
 
@@ -88,6 +89,46 @@ Security limits:
 The existing cloud transfer gate, explicit consent and SEND confirmation,
 minimized evidence allowlist, provider/model selection, HTTPS requirements,
 no-paid-fallback policy, and local deterministic scope/STOP/approval
-boundaries remain separate and unchanged. Cloud provider setup remains
-disabled until provider-specific integration, quota handling, privacy review,
-and independent security testing are complete.
+boundaries remain separate and unchanged. Cloud inference remains disabled until active-profile selection, provider
+request integration, quota handling, privacy review, and independent security
+testing are complete.
+
+## Cloud Provider Profiles V1 — configuration-only stage
+
+The profile registry supports two fixed HTTPS providers:
+
+- GroqCloud: `https://api.groq.com/openai/v1`
+- OpenRouter: `https://openrouter.ai/api/v1`
+
+Profile metadata is stored in `private/ai/provider-profiles.json`, with exact
+provider model IDs and no credentials. Endpoints are compiled into the
+allowlist; arbitrary remote URLs are not accepted. Profile setup requires an
+explicit `CONFIGURE` confirmation and performs no network request.
+
+Cloud API keys are entered through hidden terminal input and stored in a
+separate age-encrypted file, `private/ai/provider-cloud-vault.age`. This is
+deliberately separate from the local Ollama vault,
+`private/ai/provider-vault.age`. Cloud credential commands cannot overwrite
+or clear the local credential. Both vaults use the same passphrase-based
+age backend and retain no persistent plaintext cache.
+
+Commands:
+
+    bash ai/hunt-ai.sh provider-cloud-profile-set groq
+    bash ai/hunt-ai.sh provider-cloud-profile-set openrouter
+    bash ai/hunt-ai.sh provider-cloud-profile-list
+    bash ai/hunt-ai.sh provider-cloud-key-set <groq|openrouter>
+    bash ai/hunt-ai.sh provider-cloud-key-clear <groq|openrouter>
+    bash ai/hunt-ai.sh provider-cloud-vault-status
+
+These commands only manage profile metadata and encrypted credentials.
+They do not validate credentials, call provider endpoints, activate a cloud
+profile, grant consent, or enable inference. Provider free tiers, model
+availability, quotas, retention, and billing can change and must be checked
+against current provider terms. OpenRouter's API defaults to provider-level
+failover; the integration must explicitly set `provider.allow_fallbacks=false`
+and must not send a model fallback list. Otherwise the router could move the
+same model request to another hosting provider with different pricing or data
+handling. The next integration stage must preserve the versioned consent gate,
+exact evidence preview, per-request `SEND` approval, and prohibit silent
+model/provider or free-to-paid fallback.

@@ -55,11 +55,10 @@ Show the built-in provider catalog and inspect the currently configured provider
 
 This is a read-only, offline inventory. It does not expose API keys, contact
 providers, change configuration, or verify endpoint/model availability. The local
-OpenAI-compatible endpoint (Ollama is the documented example) remains the only
-supported configured path. Gemini, Groq, OpenRouter,
-Cloudflare Workers AI, and Cerebras are catalog-only and cannot yet be selected
-or configured. Cloud setup remains disabled pending secure credential storage
-and provider-specific integration tests.
+OpenAI-compatible endpoint (Ollama is the documented example) remains the
+only active inference path. Groq and OpenRouter support fixed-endpoint profile
+metadata and separate encrypted credential storage, but cannot yet be selected
+for inference. Gemini, Cloudflare Workers AI, and Cerebras remain catalog-only.
 
 ## Configure provider
 
@@ -526,13 +525,13 @@ if the source file is not the intended provider key. The older
 storage. `provider-key-clear` removes a legacy plaintext file when one exists;
 otherwise it delegates to the encrypted-vault clear operation.
 
-The currently configured local provider is the only profile eligible for
-credential management. Cloud provider setup, cloud key selection, cloud
-inference, and cloud fallback remain disabled. Provider IDs are kept inside
-the encrypted vault; inventory reports only whether encrypted credentials
-exist and whether the vault is locked. A missing `age` binary, unsafe path,
-wrong passphrase, or decryption failure blocks the provider request; HUNT
-never falls back to plaintext.
+The local Ollama profile and its encrypted credential vault remain
+separate from cloud profile metadata and the cloud encrypted credential vault.
+Cloud profile/key setup is supported for Groq and OpenRouter only; cloud
+inference and cloud fallback remain disabled. Provider IDs are encrypted
+inside each vault; inventory does not decrypt either vault. A missing `age`
+binary, unsafe path, wrong passphrase, or decryption failure blocks credential
+access; HUNT never falls back to plaintext.
 
 Threat-model limits: a strong unique passphrase is essential because an
 attacker with a copy of the ciphertext can attempt offline guesses.
@@ -541,5 +540,58 @@ and bypass any on-device retry counter. Use a strong, unique passphrase.
 Device compromise while the vault is unlocked, malware with access to the HUNT
 process, terminal capture, memory inspection, or insecure backups can expose
 credentials. Android/device encryption and a strong device lock remain
-recommended. Cloud providers remain catalog-only and all deterministic
-scope, written-authorization, STOP, and approval controls remain local.
+recommended. Groq and OpenRouter profile metadata and encrypted credentials
+can be configured; cloud inference remains disabled. All deterministic scope,
+written-authorization, STOP, and approval controls remain local.
+
+## Cloud Provider Profiles V1 — setup only, inference disabled
+
+HUNT can store fixed-endpoint profile metadata for two OpenAI-compatible cloud
+providers:
+
+- **GroqCloud** — `https://api.groq.com/openai/v1`
+- **OpenRouter** — `https://openrouter.ai/api/v1`
+
+Configure a profile using the provider's exact model ID:
+
+    bash ai/hunt-ai.sh provider-cloud-profile-set groq
+    bash ai/hunt-ai.sh provider-cloud-profile-set openrouter
+
+The command asks for the model ID and requires the exact word `CONFIGURE`.
+It writes only non-secret metadata to `private/ai/provider-profiles.json`.
+Provider endpoints are fixed in HUNT; arbitrary remote endpoints cannot be
+entered through this workflow.
+
+Enter a cloud API key through hidden terminal input after configuring its
+profile:
+
+    bash ai/hunt-ai.sh provider-cloud-key-set groq
+    bash ai/hunt-ai.sh provider-cloud-key-set openrouter
+
+Cloud credentials are encrypted in the separate
+`private/ai/provider-cloud-vault.age` file. The existing local Ollama
+credential vault at `private/ai/provider-vault.age` is not reused or
+modified by cloud credential commands. Check the cloud vault without
+decrypting it:
+
+    bash ai/hunt-ai.sh provider-cloud-vault-status
+    bash ai/hunt-ai.sh provider-cloud-profile-list
+
+Rotate a cloud key by running `provider-cloud-key-set <provider-id>` again.
+Remove a cloud key with:
+
+    bash ai/hunt-ai.sh provider-cloud-key-clear <provider-id>
+
+The cloud profile commands make no network requests and do not enable cloud
+inference. They do not validate a key, model availability, account eligibility,
+free quota, or provider billing state. Free/freemium terms and model access can
+change; check the provider's current dashboard and terms. HUNT does not
+configure a fallback chain. OpenRouter itself enables provider-level failover
+by default; the future request adapter must explicitly disable it with
+`provider.allow_fallbacks=false` and must not send a model fallback list.
+
+Cloud inference will remain disabled until a separate integration change
+implements active-profile selection, explicit versioned consent, a minimized
+evidence preview, per-request `SEND` confirmation, bounded retries/deadlines,
+and provider-specific error/quota handling. Local scope, authorization,
+approval, STOP, and scanner controls remain independent of cloud models.
