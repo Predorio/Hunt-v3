@@ -246,7 +246,7 @@ stop_menu() {
 }
 
 
-ai_menu() {
+ai_menu_legacy() {
   ai_workspace_prompt() {
     local options=() path label choice
     for path in "$ROOT"/targets/*; do
@@ -273,24 +273,79 @@ ai_menu() {
       read -r -p "Target workspace label: " AI_SELECTED_LABEL
     fi
   }
-  echo "1) Analyze recon evidence (read-only)"
-  echo "2) Configure AI provider"
-  echo "3) Propose an execution plan"
-  echo "4) Execute an approved plan"
-  echo "5) Snapshot local evidence integrity (read-only)"
-  echo "6) Review evidence lifecycle and links (read-only)"
-  echo "7) Unified analyst dashboard and task queue (read-only)"
-  echo "8) Generate structured case dossier (read-only)"
-  echo "9) Discover all local workspaces and safe session labels (V8)"
-  echo "10) Inspect one workspace URL/recon context (V8)"
-  echo "11) Assessment readiness and source consistency (V9, read-only)"
-  echo "12) Unified analyst workflow orchestration (V10, read-only)"
-  echo "13) Build advisory assessment plan (V11, non-executable)"
-  echo "14) Build execution preflight and approval packet (V12, non-executable)"
-  echo "15) Manage case remediation lifecycle and generate report (V13, local-only)"
-  echo "16) Open integrated workspace workflow hub (V14, local-only)"
-  echo "17) Run final architecture and release-readiness audit (V15, local-only)"
-  read -r -p "Choice: " ai_choice
+  ai_setup_wizard() {
+    local ai_mode_choice="" ai_cloud_choice="" ai_cloud_provider=""
+    echo "HUNT AI operating mode"
+    echo "1) Local AI — use Ollama on this device or a trusted local host"
+    echo "2) Cloud AI — use Gemini, Groq or OpenRouter"
+    read -r -p "Choose mode: " ai_mode_choice
+    case "$ai_mode_choice" in
+      1)
+        echo "Local mode requires cloud consent to be disabled."
+        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-consent disable; then
+          echo "Local mode was not selected; cloud consent was not changed."
+          return 1
+        fi
+        bash "$ROOT/ai/hunt-ai.sh" configure || {
+          echo "Local AI configuration did not complete."
+          return 1
+        }
+        echo "Local AI setup completed. Cloud inference is disabled."
+        ;;
+      2)
+        echo "Cloud provider:"
+        echo "1) Google Gemini"
+        echo "2) Groq"
+        echo "3) OpenRouter"
+        read -r -p "Choose provider: " ai_cloud_choice
+        case "$ai_cloud_choice" in
+          1) ai_cloud_provider="gemini" ;;
+          2) ai_cloud_provider="groq" ;;
+          3) ai_cloud_provider="openrouter" ;;
+          *) echo "Invalid cloud provider selection."; return 1 ;;
+        esac
+        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-profile-set "$ai_cloud_provider"; then
+          echo "Cloud profile setup did not complete."
+          return 1
+        fi
+        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-key-set "$ai_cloud_provider"; then
+          echo "Cloud credential setup did not complete; cloud consent remains disabled."
+          return 1
+        fi
+        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-consent enable; then
+          echo "Cloud AI remains disabled. You can enable it later after reviewing the disclosure."
+          return 1
+        fi
+        echo "Cloud AI setup completed. Each request still requires its own evidence preview and exact SEND confirmation."
+        ;;
+      *)
+        echo "Invalid AI mode selection."
+        return 1
+        ;;
+    esac
+  }
+  if [[ -n "${AI_MENU_CHOICE_OVERRIDE:-}" ]]; then
+    ai_choice="$AI_MENU_CHOICE_OVERRIDE"
+  else
+    echo "1) Analyze recon evidence (read-only)"
+    echo "2) Choose AI mode and configure provider"
+    echo "3) Propose an execution plan"
+    echo "4) Execute an approved plan"
+    echo "5) Snapshot local evidence integrity (read-only)"
+    echo "6) Review evidence lifecycle and links (read-only)"
+    echo "7) Unified analyst dashboard and task queue (read-only)"
+    echo "8) Generate structured case dossier (read-only)"
+    echo "9) Discover all local workspaces and safe session labels"
+    echo "10) Inspect one workspace URL/recon context"
+    echo "11) Assessment readiness and source consistency"
+    echo "12) Unified analyst workflow orchestration"
+    echo "13) Build advisory assessment plan"
+    echo "14) Build execution preflight and approval packet"
+    echo "15) Manage case remediation lifecycle and generate report"
+    echo "16) Open integrated workspace workflow hub"
+    echo "17) Run maintainer release-readiness audit"
+    read -r -p "Choice: " ai_choice
+  fi
   case "$ai_choice" in
     1)
       ai_workspace_prompt
@@ -299,7 +354,7 @@ ai_menu() {
       bash "$ROOT/ai/hunt-ai.sh" analyze "$ai_label" "$ai_domain" || echo "Evidence analysis did not complete."
       ;;
     2)
-      bash "$ROOT/ai/hunt-ai.sh" configure || echo "AI configuration failed; returning to menu."
+      ai_setup_wizard || echo "AI setup did not complete; existing provider settings were preserved where possible."
       ;;
     3)
       ai_workspace_prompt
@@ -411,6 +466,78 @@ ai_menu() {
       ;;
     *) echo "Invalid choice." ;;
   esac
+}
+
+
+# Operator-facing AI menu: present outcomes, not internal engine release numbers.
+# The legacy dispatcher remains the single routing layer so existing handlers
+# and their safety checks stay unchanged.
+ai_menu() {
+  local category_choice="" task_choice="" internal_choice=""
+  echo "HUNT AI — Operator Workflows"
+  echo "1) Assessment — analyse evidence, build a plan, review and execute"
+  echo "2) Findings and evidence — snapshots, dashboards, cases and reports"
+  echo "3) Workspace and readiness — discovery, context and workflow tools"
+  echo "4) AI settings — choose Local or Cloud and configure a provider"
+  echo "0) Return"
+  read -r -p "Choose workflow: " category_choice
+  case "$category_choice" in
+    1)
+      echo "Assessment workflow"
+      echo "1) Analyse reconnaissance and evidence"
+      echo "2) Build an assessment plan"
+      echo "3) Review plan and approve execution"
+      read -r -p "Choose task: " task_choice
+      case "$task_choice" in
+        1) internal_choice=1 ;;
+        2) internal_choice=3 ;;
+        3) internal_choice=4 ;;
+        *) echo "Returning to HUNT AI menu."; return 0 ;;
+      esac
+      ;;
+    2)
+      echo "Findings and evidence"
+      echo "1) Snapshot evidence integrity"
+      echo "2) Review evidence lifecycle"
+      echo "3) Analyst dashboard and task queue"
+      echo "4) Generate case dossier"
+      echo "5) Manage remediation cases and reports"
+      read -r -p "Choose task: " task_choice
+      case "$task_choice" in
+        1) internal_choice=5 ;;
+        2) internal_choice=6 ;;
+        3) internal_choice=7 ;;
+        4) internal_choice=8 ;;
+        5) internal_choice=15 ;;
+        *) echo "Returning to HUNT AI menu."; return 0 ;;
+      esac
+      ;;
+    3)
+      echo "Workspace and readiness"
+      echo "1) Discover workspaces"
+      echo "2) Inspect workspace evidence and URLs"
+      echo "3) Assess readiness and source consistency"
+      echo "4) Run analyst workflow orchestration"
+      echo "5) Build advisory assessment plan"
+      echo "6) Build execution preflight packet"
+      echo "7) Open integrated workspace hub"
+      read -r -p "Choose task: " task_choice
+      case "$task_choice" in
+        1) internal_choice=9 ;;
+        2) internal_choice=10 ;;
+        3) internal_choice=11 ;;
+        4) internal_choice=12 ;;
+        5) internal_choice=13 ;;
+        6) internal_choice=14 ;;
+        7) internal_choice=16 ;;
+        *) echo "Returning to HUNT AI menu."; return 0 ;;
+      esac
+      ;;
+    4) internal_choice=2 ;;
+    0) return 0 ;;
+    *) echo "Invalid choice."; return 0 ;;
+  esac
+  AI_MENU_CHOICE_OVERRIDE="$internal_choice" ai_menu_legacy
 }
 
 # --- colors (only used if the terminal actually supports them) ---
