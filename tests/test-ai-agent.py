@@ -12,6 +12,10 @@ import agent, findings, llm, tools  # noqa: E402
 
 HOST = "app.example.com"
 
+_null = os.open(os.devnull, os.O_RDONLY)
+os.dup2(_null, 0)
+os.close(_null)
+
 
 def write(path, text):
     (tmp / path).parent.mkdir(parents=True, exist_ok=True)
@@ -198,6 +202,7 @@ class Tests(unittest.TestCase):
         bot = agent.Agent(llm.LLM("local", "m", ""), tools.Runner("t", HOST, ask=lambda _: "APPROVE"), "agent")
         self.assertEqual(bot.ask("check it"), "Done.")
         server.shutdown()
+        server.server_close()
         self.assertTrue((tmp / "fingerprint.ran").exists())
         self.assertEqual(seen[1]["messages"][-1]["role"], "tool")
         self.assertNotIn("hunter2", json.dumps(seen))
