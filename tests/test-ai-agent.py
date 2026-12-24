@@ -1,4 +1,4 @@
-import builtins, json, os, shutil, sys, tempfile, threading, unittest
+import builtins, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -18,6 +18,15 @@ def write(path, text):
     (tmp / path).write_text(text)
 
 
+def wait_for(path, timeout=6):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.05)
+    return path.exists()
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
         for child in tmp.iterdir():
@@ -28,6 +37,15 @@ class Tests(unittest.TestCase):
               f"[POC][R][GET] https://{HOST}/s?q=%3Cscript%3E&token=abc123\n[POC][R] https://evil.test/?a=1\n")
         for name in ("fingerprint", "dalfox"):
             write(f"modules/{name}.sh", f'#!/bin/bash\necho "$@" >> "$HUNT_ROOT/{name}.ran"\n')
+
+    def runner_process(self):
+        write("modules/fingerprint.sh",
+              '#!/bin/bash\necho started > "$HUNT_ROOT/module.started"\nsleep 2\necho done > "$HUNT_ROOT/module.done"\n')
+        script = ("import sys; sys.path.insert(0, " + repr(str(Path(__file__).resolve().parent.parent / "ai")) +
+                  "); import tools; print(tools.Runner('t', '" + HOST +
+                  "', ask=lambda _: 'APPROVE').run('fingerprint'), flush=True)")
+        return subprocess.Popen([sys.executable, "-c", script], env=os.environ.copy(),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def test_findings_are_scoped_and_redacted(self):
         found = findings.collect("t", HOST)
@@ -72,6 +90,90 @@ class Tests(unittest.TestCase):
         write("modules/dalfox.sh", '#!/bin/bash\ncat "$2" > "$HUNT_ROOT/seen"\n')
         tools.Runner("t", HOST, ask=lambda _: "APPROVE").run("dalfox")
         self.assertNotIn("evil.test", (tmp / "seen").read_text())
+
+    def test_lock_is_taken_before_approval_prompt(self):
+        nested_prompts = []
+        nested_results = []
+
+        def ask(_):
+            nested_results.append(tools.Runner(
+                "t", HOST,
+                ask=lambda prompt: (nested_prompts.append(prompt), "APPROVE")[1]
+            ).run("fingerprint"))
+            return "no"
+
+        result = tools.Runner("t", HOST, ask=ask).run("fingerprint")
+        self.assertIn("declined", result)
+        self.assertEqual(len(nested_results), 1)
+        self.assertIn("already holds", nested_results[0])
+        self.assertEqual(nested_prompts, [])
+
+    def test_second_run_is_refused_without_prompt(self):
+        first = self.runner_process()
+        try:
+            self.assertTrue(wait_for(tmp / "module.started"), "first module did not start")
+            prompts = []
+            result = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "APPROVE")[1]).run("fingerprint")
+            self.assertIn("already holds", result)
+            self.assertEqual(prompts, [])
+            self.assertTrue((tmp / "private/ai/locks/t.lock").is_file())
+        finally:
+            first.wait(timeout=8)
+            first.stdout.close()
+            first.stderr.close()
+
+    def test_lock_released_after_refusal_and_module_failure(self):
+        prompts = []
+        runner = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "no")[1])
+        self.assertIn("declined", runner.run("fingerprint"))
+        write("modules/fingerprint.sh", "#!/bin/bash\nexit 7\n")
+        runner.ask = lambda prompt: (prompts.append(prompt), "APPROVE")[1]
+        self.assertIn("status 7", runner.run("fingerprint"))
+        write("modules/fingerprint.sh", '#!/bin/bash\necho ok > "$HUNT_ROOT/retried"\n')
+        self.assertIn("status 0", runner.run("fingerprint"))
+        self.assertEqual(len(prompts), 3)
+        self.assertTrue((tmp / "retried").is_file())
+        self.assertTrue((tmp / "private/ai/locks/t.lock").is_file())
+
+    def test_killed_agent_keeps_lock_until_live_module_exits(self):
+        first = self.runner_process()
+        try:
+            self.assertTrue(wait_for(tmp / "module.started"), "module did not start")
+            first.kill()
+            first.wait(timeout=3)
+            prompts = []
+            result = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "APPROVE")[1]).run("fingerprint")
+            self.assertIn("already holds", result)
+            self.assertEqual(prompts, [])
+            self.assertTrue(wait_for(tmp / "module.done", timeout=6), "orphaned module did not finish")
+            deadline = time.monotonic() + 5
+            result = "Refused: another HUNT AI run still holds the workspace lock."
+            while time.monotonic() < deadline:
+                prompts.clear()
+                result = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "no")[1]).run("fingerprint")
+                if "declined" in result:
+                    break
+                time.sleep(0.05)
+            self.assertIn("declined", result)
+            self.assertEqual(len(prompts), 1)
+        finally:
+            if first.poll() is None:
+                first.kill()
+                first.wait(timeout=3)
+            first.stdout.close()
+            first.stderr.close()
+
+    def test_lock_file_symlink_is_rejected(self):
+        lock_dir = tmp / "private/ai/locks"
+        lock_dir.mkdir(parents=True)
+        outside = tmp / "outside.lock"
+        outside.write_text("")
+        (lock_dir / "t.lock").symlink_to(outside)
+        prompts = []
+        result = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "APPROVE")[1]).run("fingerprint")
+        self.assertIn("Refused", result)
+        self.assertEqual(prompts, [])
+        self.assertEqual(outside.read_text(), "")
 
     def test_agent_loop_over_http(self):
         replies = [{"role": "assistant", "content": None, "tool_calls": [

@@ -1,5 +1,7 @@
 """Fixed tool registry. The model picks a name; it never supplies arguments."""
+import fcntl
 import os
+import stat
 import tempfile
 import time
 
@@ -24,6 +26,54 @@ MODULES = {
 # sqlmap, commix, brute and crack are deliberately absent: run them by hand.
 
 
+class WorkspaceBusy(Exception):
+    """Another process currently owns this workspace's AI execution lock."""
+
+
+class WorkspaceLock:
+    """A persistent lock file whose flock follows the running module across exec."""
+
+    def __init__(self, label):
+        policy.validate_label(label)
+        self.path = ROOT / "private" / "ai" / "locks" / (label + ".lock")
+        self.fd = None
+
+    def __enter__(self):
+        directory = self.path.parent
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if directory.is_symlink():
+            raise OSError("workspace lock directory must not be a symlink")
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise OSError("O_NOFOLLOW is unavailable; refusing an unsafe workspace lock")
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+        fd = os.open(self.path, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("workspace lock is not a regular file")
+            os.fchmod(fd, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise WorkspaceBusy from exc
+            # run_with_stop forks and execs the module. Keep this descriptor
+            # across exec so the module retains the flock if the agent dies.
+            os.set_inheritable(fd, True)
+            self.fd = fd
+            return self
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def __exit__(self, exc_type, exc, traceback):
+        if self.fd is not None:
+            # Do not issue LOCK_UN: the child module shares this open-file
+            # description and must keep the lock until its own descriptor closes.
+            os.close(self.fd)
+            self.fd = None
+        # The lock file is deliberately persistent and is never unlinked.
+        return False
+
+
 class Runner:
     def __init__(self, label, host, ask=input):
         self.label, self.host, self.ask = label, host, ask
@@ -39,6 +89,16 @@ class Runner:
         except SystemExit as exc:
             return f"Refused: {exc}"
 
+        try:
+            lock = WorkspaceLock(self.label)
+            with lock:
+                return self._run_locked(name, tier, style, purpose)
+        except WorkspaceBusy:
+            return "Refused: another HUNT AI run already holds this workspace lock."
+        except OSError as exc:
+            return f"Refused: could not safely acquire the workspace lock ({exc})."
+
+    def _run_locked(self, name, tier, style, purpose):
         os.makedirs(ROOT / "private" / "ai", mode=0o700, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "private" / "ai") as tmp:
             url, args, count = f"https://{self.host}", [], None
