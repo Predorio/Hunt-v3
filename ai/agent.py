@@ -88,6 +88,7 @@ class Agent:
             messages = [{"role": "system", "content": system}] + [m for t in self.turns for m in t]
             if self.preview:
                 print("--- sending ---\n" + json.dumps(messages, indent=1) + "\n---")
+            # The last step gets no tools so the model must answer instead of starting another run.
             reply = self.llm.chat(messages, tool_specs(self.mode) if step < MAX_STEPS - 1 else [])
             calls = (reply.get("tool_calls") or [])[:1]
             message = {"role": "assistant", "content": reply.get("content") or ""}

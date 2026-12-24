@@ -93,7 +93,7 @@ class Tests(unittest.TestCase):
         server = HTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
-        bot = agent.Agent(None, tools.Runner("t", HOST, ask=lambda _: "APPROVE"), "agent")
+        bot = agent.Agent(llm.LLM("local", "m", ""), tools.Runner("t", HOST, ask=lambda _: "APPROVE"), "agent")
         self.assertEqual(bot.ask("check it"), "Done.")
         server.shutdown()
         self.assertTrue((tmp / "fingerprint.ran").exists())

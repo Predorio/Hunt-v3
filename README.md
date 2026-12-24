@@ -732,8 +732,7 @@ Or choose 23 in `hunt.sh`.
 | local | none | needs --model; any OpenAI-compatible server |
 
 - Each user brings their own key. It is never saved by HUNT AI.
-- Discovery tools run automatically up to `--budget` (default 3), then ask.
-- Active tools always need `APPROVE`. sqlmap, commix, brute and crack are not available to the agent.
+- Every tool run, including discovery and fingerprinting, requires a fresh, single-use `APPROVE`. Declining approval prevents that run. sqlmap, commix, brute and crack are not available to the agent.
 - Cloud use needs `SEND` once per session. `--preview` prints what is sent. Redaction is best-effort.
 - The agent runs unauthenticated scans only.
 - Model names and endpoints are in `ai/providers.json`.
