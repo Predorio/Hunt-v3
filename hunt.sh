@@ -246,309 +246,35 @@ stop_menu() {
 }
 
 
-ai_menu_legacy() {
-  ai_workspace_prompt() {
-    local options=() path label choice
-    for path in "$ROOT"/targets/*; do
-      [ -d "$path" ] && [ ! -L "$path" ] || continue
-      label="${path##*/}"
-      if [[ "$label" =~ ^[A-Za-z0-9._-]+$ && "$label" != *..* ]]; then
-        options+=("$label")
-      fi
-    done
-    if [ "${#options[@]}" -gt 0 ]; then
-      echo "Discovered local workspaces:"
-      select choice in "${options[@]}" "Enter label manually"; do
-        if [ "$choice" = "Enter label manually" ]; then
-          read -r -p "Target workspace label: " AI_SELECTED_LABEL
-          break
-        elif [ -n "$choice" ]; then
-          AI_SELECTED_LABEL="$choice"
-          break
-        else
-          echo "Select a listed number."
-        fi
-      done
-    else
-      read -r -p "Target workspace label: " AI_SELECTED_LABEL
-    fi
-  }
-  ai_setup_wizard() {
-    local ai_mode_choice="" ai_cloud_choice="" ai_cloud_provider=""
-    echo "HUNT AI operating mode"
-    echo "1) Local AI — use Ollama on this device or a trusted local host"
-    echo "2) Cloud AI — use Gemini, Groq or OpenRouter"
-    read -r -p "Choose mode: " ai_mode_choice
-    case "$ai_mode_choice" in
-      1)
-        echo "Local mode requires cloud consent to be disabled."
-        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-consent disable; then
-          echo "Local mode was not selected; cloud consent was not changed."
-          return 1
-        fi
-        bash "$ROOT/ai/hunt-ai.sh" configure || {
-          echo "Local AI configuration did not complete."
-          return 1
-        }
-        echo "Local AI setup completed. Cloud inference is disabled."
-        ;;
-      2)
-        echo "Cloud provider:"
-        echo "1) Google Gemini"
-        echo "2) Groq"
-        echo "3) OpenRouter"
-        read -r -p "Choose provider: " ai_cloud_choice
-        case "$ai_cloud_choice" in
-          1) ai_cloud_provider="gemini" ;;
-          2) ai_cloud_provider="groq" ;;
-          3) ai_cloud_provider="openrouter" ;;
-          *) echo "Invalid cloud provider selection."; return 1 ;;
-        esac
-        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-profile-set "$ai_cloud_provider"; then
-          echo "Cloud profile setup did not complete."
-          return 1
-        fi
-        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-key-set "$ai_cloud_provider"; then
-          echo "Cloud credential setup did not complete; cloud consent remains disabled."
-          return 1
-        fi
-        if ! bash "$ROOT/ai/hunt-ai.sh" provider-cloud-consent enable; then
-          echo "Cloud AI remains disabled. You can enable it later after reviewing the disclosure."
-          return 1
-        fi
-        echo "Cloud AI setup completed. Each request still requires its own evidence preview and exact SEND confirmation."
-        ;;
-      *)
-        echo "Invalid AI mode selection."
-        return 1
-        ;;
-    esac
-  }
-  if [[ -n "${AI_MENU_CHOICE_OVERRIDE:-}" ]]; then
-    ai_choice="$AI_MENU_CHOICE_OVERRIDE"
-  else
-    echo "1) Analyze recon evidence (read-only)"
-    echo "2) Choose AI mode and configure provider"
-    echo "3) Propose an execution plan"
-    echo "4) Execute an approved plan"
-    echo "5) Snapshot local evidence integrity (read-only)"
-    echo "6) Review evidence lifecycle and links (read-only)"
-    echo "7) Unified analyst dashboard and task queue (read-only)"
-    echo "8) Generate structured case dossier (read-only)"
-    echo "9) Discover all local workspaces and safe session labels"
-    echo "10) Inspect one workspace URL/recon context"
-    echo "11) Assessment readiness and source consistency"
-    echo "12) Unified analyst workflow orchestration"
-    echo "13) Build advisory assessment plan"
-    echo "14) Build execution preflight and approval packet"
-    echo "15) Manage case remediation lifecycle and generate report"
-    echo "16) Open integrated workspace workflow hub"
-    echo "17) Run maintainer release-readiness audit"
-    read -r -p "Choice: " ai_choice
-  fi
-  case "$ai_choice" in
-    1)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" analyze "$ai_label" "$ai_domain" || echo "Evidence analysis did not complete."
-      ;;
-    2)
-      ai_setup_wizard || echo "AI setup did not complete; existing provider settings were preserved where possible."
-      ;;
-    3)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      read -r -p "Use saved authenticated session? (y/n): " ai_auth
-      if [ "$ai_auth" = "y" ]; then
-        bash "$ROOT/ai/hunt-ai.sh" plan "$ai_label" "$ai_domain" --auth || echo "Plan was not created."
-      else
-        bash "$ROOT/ai/hunt-ai.sh" plan "$ai_label" "$ai_domain" || echo "Plan was not created."
-      fi
-      ;;
-    4)
-      read -r -p "Plan ID: " ai_plan
-      bash "$ROOT/ai/hunt-ai.sh" execute "$ai_plan" || echo "Plan execution did not complete."
-      ;;
-    5)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" evidence-v4 "$ai_label" "$ai_domain" || echo "Evidence snapshot did not complete."
-      ;;
-    6)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" evidence-v5 "$ai_label" "$ai_domain" || echo "Evidence lifecycle review did not complete."
-      ;;
-    7)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" dashboard-v6 "$ai_label" "$ai_domain" || echo "V6 dashboard did not complete."
-      ;;
-    8)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" case-dossier-v7 "$ai_label" "$ai_domain" || echo "V7 case dossier did not complete."
-      ;;
-    9)
-      bash "$ROOT/ai/hunt-ai.sh" workspaces-v8 || echo "V8 workspace discovery did not complete."
-      ;;
-    10)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "Optional host filter (blank = all hosts): " ai_domain
-      if [ -n "$ai_domain" ]; then
-        bash "$ROOT/ai/hunt-ai.sh" workspace-v8 "$ai_label" "$ai_domain" || echo "V8 workspace inspection did not complete."
-      else
-        bash "$ROOT/ai/hunt-ai.sh" workspace-v8 "$ai_label" || echo "V8 workspace inspection did not complete."
-      fi
-      ;;
-    11)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" readiness-v9 "$ai_label" "$ai_domain" || echo "V9 readiness assessment did not complete."
-      ;;
-    12)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" orchestrate-v10 "$ai_label" "$ai_domain" || echo "V10 analyst workflow did not complete."
-      ;;
-    13)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" assessment-plan-v11 "$ai_label" "$ai_domain" || echo "V11 advisory plan did not complete."
-      ;;
-    14)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" execution-preflight-v12 "$ai_label" "$ai_domain" || echo "V12 execution preflight did not complete."
-      ;;
-    15)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      echo "V13 actions: report | update"
-      read -r -p "Action: " ai_v13_action
-      if [ "$ai_v13_action" = "update" ]; then
-        read -r -p "V3 candidate ID: " ai_candidate
-        read -r -p "Case status: " ai_status
-        read -r -p "Owner: " ai_owner
-        read -r -p "Note: " ai_note
-        read -r -p "Evidence reference (optional): " ai_evidence
-        if [ -n "$ai_evidence" ]; then
-          bash "$ROOT/ai/hunt-ai.sh" case-update-v13 "$ai_label" "$ai_domain" "$ai_candidate" "$ai_status" "$ai_owner" "$ai_note" "$ai_evidence" || echo "V13 case update did not complete."
-        else
-          bash "$ROOT/ai/hunt-ai.sh" case-update-v13 "$ai_label" "$ai_domain" "$ai_candidate" "$ai_status" "$ai_owner" "$ai_note" || echo "V13 case update did not complete."
-        fi
-      elif [ "$ai_v13_action" = "report" ]; then
-        bash "$ROOT/ai/hunt-ai.sh" case-report-v13 "$ai_label" "$ai_domain" || echo "V13 case report did not complete."
-      else
-        echo "Invalid V13 action."
-      fi
-      ;;
-    16)
-      ai_workspace_prompt
-      ai_label="$AI_SELECTED_LABEL"
-      read -r -p "In-scope host: " ai_domain
-      bash "$ROOT/ai/hunt-ai.sh" workspace-hub-v14 "$ai_label" "$ai_domain" || echo "V14 workspace hub did not complete."
-      ;;
-    17)
-      bash "$ROOT/ai/hunt-ai.sh" release-readiness-v15 || echo "V15 release-readiness audit found blockers."
-      ;;
-    *) echo "Invalid choice." ;;
-  esac
-}
-
-
-# Operator-facing AI menu: present outcomes, not internal engine release numbers.
-# The legacy dispatcher remains the single routing layer so existing handlers
-# and their safety checks stay unchanged.
 ai_menu() {
-  local category_choice="" task_choice="" internal_choice=""
-  echo "HUNT AI — Operator Workflows"
-  echo "1) Assessment — analyse evidence, build a plan, review and execute"
-  echo "2) Findings and evidence — snapshots, dashboards, cases and reports"
-  echo "3) Workspace and readiness — discovery, context and workflow tools"
-  echo "4) AI settings — choose Local or Cloud and configure a provider"
+  local label host choice mode provider model extra=()
+  echo "HUNT AI"
+  echo "1) Show findings (no AI)"
+  echo "2) Ask about findings (no tools)"
+  echo "3) Agent (runs tools within your limits)"
   echo "0) Return"
-  read -r -p "Choose workflow: " category_choice
-  case "$category_choice" in
-    1)
-      echo "Assessment workflow"
-      echo "1) Analyse reconnaissance and evidence"
-      echo "2) Build an assessment plan"
-      echo "3) Review plan and approve execution"
-      read -r -p "Choose task: " task_choice
-      case "$task_choice" in
-        1) internal_choice=1 ;;
-        2) internal_choice=3 ;;
-        3) internal_choice=4 ;;
-        *) echo "Returning to HUNT AI menu."; return 0 ;;
-      esac
-      ;;
-    2)
-      echo "Findings and evidence"
-      echo "1) Snapshot evidence integrity"
-      echo "2) Review evidence lifecycle"
-      echo "3) Analyst dashboard and task queue"
-      echo "4) Generate case dossier"
-      echo "5) Manage remediation cases and reports"
-      read -r -p "Choose task: " task_choice
-      case "$task_choice" in
-        1) internal_choice=5 ;;
-        2) internal_choice=6 ;;
-        3) internal_choice=7 ;;
-        4) internal_choice=8 ;;
-        5) internal_choice=15 ;;
-        *) echo "Returning to HUNT AI menu."; return 0 ;;
-      esac
-      ;;
-    3)
-      echo "Workspace and readiness"
-      echo "1) Discover workspaces"
-      echo "2) Inspect workspace evidence and URLs"
-      echo "3) Assess readiness and source consistency"
-      echo "4) Run analyst workflow orchestration"
-      echo "5) Build advisory assessment plan"
-      echo "6) Build execution preflight packet"
-      echo "7) Open integrated workspace hub"
-      read -r -p "Choose task: " task_choice
-      case "$task_choice" in
-        1) internal_choice=9 ;;
-        2) internal_choice=10 ;;
-        3) internal_choice=11 ;;
-        4) internal_choice=12 ;;
-        5) internal_choice=13 ;;
-        6) internal_choice=14 ;;
-        7) internal_choice=16 ;;
-        *) echo "Returning to HUNT AI menu."; return 0 ;;
-      esac
-      ;;
-    4) internal_choice=2 ;;
-    0) return 0 ;;
-    *) echo "Invalid choice."; return 0 ;;
+  read -r -p "Choice: " choice
+  case "$choice" in
+    1) mode=findings ;;
+    2) mode=ask ;;
+    3) mode=agent ;;
+    *) return 0 ;;
   esac
-  AI_MENU_CHOICE_OVERRIDE="$internal_choice" ai_menu_legacy
+  read -r -p "Workspace label: " label
+  read -r -p "In-scope host: " host
+  if [ "$mode" != findings ]; then
+    read -r -p "Provider (groq/openrouter/gemini/local) [groq]: " provider
+    provider="${provider:-groq}"
+    read -r -p "Model (blank for default): " model
+    extra+=(--provider "$provider")
+    [ -z "$model" ] || extra+=(--model "$model")
+    if [ "$provider" = gemini ]; then
+      read -r -p "Is this practice/lab data only? (y/n): " choice
+      [ "$choice" != y ] || extra+=(--lab)
+    fi
+  fi
+  bash "$ROOT/ai/hunt-ai.sh" "$label" "$host" --mode "$mode" "${extra[@]}" || echo "HUNT AI exited with an error."
 }
-
-# --- colors (only used if the terminal actually supports them) ---
-if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
-  C_RESET='\033[0m'; C_BOLD='\033[1m'
-  C_RED='\033[1;31m'; C_GREEN='\033[1;32m'; C_YELLOW='\033[1;33m'
-  C_CYAN='\033[1;36m'; C_MAGENTA='\033[1;35m'; C_DIM='\033[2m'
-else
-  C_RESET=''; C_BOLD=''; C_RED=''; C_GREEN=''; C_YELLOW=''
-  C_CYAN=''; C_MAGENTA=''; C_DIM=''
-fi
 
 print_banner() {
   printf "${C_MAGENTA}"
@@ -601,7 +327,7 @@ while true; do
   printf "${C_CYAN}%s${C_RESET}\n" "20. Command injection testing (commix)"
   printf "${C_CYAN}%s${C_RESET}\n" "21. SSTI testing (SSTImap)"
   printf "${C_GREEN}%s${C_RESET}\\n" "22. Login / authenticate target"
-  printf "${C_MAGENTA}%s${C_RESET}\\n" "23. HUNT AI (intelligence + approved execution)"
+  printf "${C_MAGENTA}%s${C_RESET}\\n" "23. HUNT AI (findings chat + gated agent)"
   printf "${C_BOLD}%s${C_RESET}\n" " 0. Exit"
   read -r -p "$(printf "${C_MAGENTA}>${C_RESET} ")" choice
   case "$choice" in

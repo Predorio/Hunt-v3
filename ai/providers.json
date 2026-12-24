@@ -1,0 +1,6 @@
+{
+  "groq": {"base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-120b"},
+  "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY", "model": ""},
+  "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key_env": "GEMINI_API_KEY", "model": "gemini-3.8-flash", "lab_only": true},
+  "local": {"base_url": "http://127.0.0.1:11434/v1", "key_env": "", "model": ""}
+}
