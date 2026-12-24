@@ -38,15 +38,18 @@ run_test test-report.sh
 run_test test-recon-failure-handling.sh
 run_test test-nuclei-picker.sh
 run_test test-auth-hardening.sh
+run_test test-request-budget.sh
+run_test test-persistent-budget.sh
 run_test test-ai-agent.sh
 
 if command -v age >/dev/null 2>&1 && command -v expect >/dev/null 2>&1; then
+  run_test test-provider-vault.sh
   run_test test-session.sh
 else
   echo
-  echo "SKIPPED: session tests require both age and expect."
+  echo "SKIPPED: encrypted provider-vault and session tests require both age and expect."
   echo "Install them to exercise authenticated encryption and passphrase handling."
-  skip=$((skip + 1))
+  skip=$((skip + 2))
 fi
 
 echo

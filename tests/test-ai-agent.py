@@ -362,6 +362,106 @@ class Tests(unittest.TestCase):
             proxy.server_close()
             llm.PROVIDERS["local"]["base_url"] = old_url
 
+
+    def test_cloud_budget_and_key_follow_send_and_stop(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        events = []
+        try:
+            client = llm.LLM(
+                "groq", "m", "", consent=lambda _: events.append("send") or "SEND",
+                credential_loader=lambda: events.append("key") or "FAKE_TEST_KEY_ONLY",
+                budget_reserver=lambda: events.append("budget"),
+            )
+            self.assertEqual(client.chat([{"role": "user", "content": "test"}], [])["content"], "ok")
+            self.assertEqual(events, ["send", "budget", "key"])
+            self.assertEqual(len(seen), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_failed_cloud_request_consumes_persistent_reservation(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from persistent_budget import reserve_persistent_request
+        from request_budget import RequestBudgetPolicy
+        events = []
+        class Failure(BaseHTTPRequestHandler):
+            def do_POST(self):
+                events.append("network")
+                self.send_response(500)
+                self.end_headers()
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Failure)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        db = tmp / "private/ai/failure-budget.sqlite3"
+        db.parent.mkdir(parents=True, mode=0o700)
+        db.parent.chmod(0o700)
+        policy = RequestBudgetPolicy(max_requests=1, max_output_tokens=1500,
+                                     timeout_seconds=10, max_retries=0)
+        def reserve():
+            reserve_persistent_request(db, "cloud-global", "2026-12", policy, 1500)
+        client = llm.LLM("groq", "m", "FAKE_TEST_KEY_ONLY",
+                         consent=lambda _: "SEND", budget_reserver=reserve)
+        try:
+            with self.assertRaises(llm.LLMError):
+                client.chat([{"role": "user", "content": "first"}], [])
+            self.assertTrue(db.is_file())
+            with self.assertRaisesRegex(llm.LLMError, "budget"):
+                client.chat([{"role": "user", "content": "second"}], [])
+            self.assertEqual(events, ["network"])
+            self.assertEqual(client.requests, 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_local_request_skips_cloud_key_and_budget(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["local"]["base_url"]
+        llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        calls = []
+        try:
+            client = llm.LLM("local", "m", "", credential_loader=lambda: calls.append("key"),
+                             budget_reserver=lambda: calls.append("budget"))
+            self.assertEqual(client.chat([{"role": "user", "content": "local"}], [])["content"], "ok")
+            self.assertEqual(calls, [])
+            self.assertEqual(len(seen), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["local"]["base_url"] = old_url
+
+    def test_damaged_vault_does_not_fall_back_to_environment_or_prompt(self):
+        from unittest.mock import patch
+        from provider_vault import ProviderVaultError
+        prompts = []
+        with patch.object(llm, "vault_status", return_value={"configured": True}), \\
+             patch.object(llm, "get_provider_credential",
+                          side_effect=ProviderVaultError("simulated damaged vault")):
+            with self.assertRaisesRegex(llm.LLMError, "no fallback"):
+                llm.load_cloud_credential("groq", "GROQ_API_KEY",
+                                          prompt_fn=lambda prompt: prompts.append(prompt) or "FAKE",
+                                          environ={"GROQ_API_KEY": "FAKE_ENV"})
+        self.assertEqual(prompts, [])
+
+    def test_cloud_credential_environment_then_prompt_fallback(self):
+        from unittest.mock import patch
+        with patch.object(llm, "vault_status", return_value={"configured": False}):
+            self.assertEqual(llm.load_cloud_credential(
+                "groq", "GROQ_API_KEY", environ={"GROQ_API_KEY": "FAKE_ENV_KEY"}),
+                "FAKE_ENV_KEY")
+            prompts = []
+            self.assertEqual(llm.load_cloud_credential(
+                "groq", "GROQ_API_KEY",
+                prompt_fn=lambda prompt: prompts.append(prompt) or "FAKE_PROMPT_KEY",
+                environ={}), "FAKE_PROMPT_KEY")
+            self.assertEqual(len(prompts), 1)
+
     def test_ask_mode_cannot_run(self):
         bot = agent.Agent(None, tools.Runner("t", HOST), "ask")
         self.assertIn("Refused", bot.call_tool("run_fingerprint", "{}"))

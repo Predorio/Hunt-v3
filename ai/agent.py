@@ -9,7 +9,7 @@ import time
 
 import policy
 from findings import collect, redact
-from llm import LLM, LLMError, PROVIDERS
+from llm import LLM, LLMError, PROVIDERS, load_cloud_credential
 from tools import MODULES, Runner
 
 MAX_STEPS = 4
@@ -143,13 +143,13 @@ def main(argv=None):
         raise SystemExit(f"Choose a model with --model for {args.provider}.")
     if provider.get("lab_only") and not args.lab:
         raise SystemExit(f"{args.provider} free tier may use and review your data. Use --lab for practice targets only.")
-    key = ""
+    credential_loader = None
     if args.provider != "local":
         print(f"\nCloud provider: {args.provider} ({model}).")
         print("Each request displays its exact JSON body and requires a fresh SEND.")
         print("Redaction is best-effort; review each payload before approving it.")
-        key = os.environ.get(provider["key_env"]) or getpass.getpass(f"{args.provider} API key (not saved): ")
-    agent = Agent(LLM(args.provider, model, key.strip()), Runner(args.label, host),
+        credential_loader = lambda: load_cloud_credential(args.provider, provider["key_env"])
+    agent = Agent(LLM(args.provider, model, "", credential_loader=credential_loader), Runner(args.label, host),
                   args.mode, args.preview)
     audit("session", provider=args.provider, model=model, host=host, mode=args.mode)
     print(f"HUNT AI {args.mode} mode. Type 'exit' to quit, 'findings' to list them.")
