@@ -8,7 +8,7 @@ import time
 
 import policy
 from findings import collect, redact
-from llm import LLM, LLMError, PROVIDERS, load_cloud_credential
+from llm import LLM, LLMError, PROVIDERS, load_cloud_credential, validate_local_url
 from tools import MODULES, Runner
 from hybrid_router import classify_task, decide_route
 from routing_preferences import load_preference, RoutingPreferenceError
@@ -157,7 +157,7 @@ def main(argv=None):
     local_available = bool(local_model)
     if local_available:
         try:
-            llm.validate_local_url(PROVIDERS["local"]["base_url"])
+            validate_local_url(PROVIDERS["local"]["base_url"])
         except (ValueError, KeyError, TypeError):
             local_available = False
 

@@ -24,7 +24,7 @@ def classify_task(question):
         (r"\b(password|credential|api[ _-]?key|secret|token|bearer|private key)\b", "credential_analysis"),
         (r"\b(session|cookie|login state|authentication state)\b", "session_analysis"),
         (r"\b(raw url|url parameter|query string|query parameter|endpoint url)\b", "raw_url_analysis"),
-        (r"\b(authenticated|authentication|logged.in|authorized account)\b", "authenticated_evidence_review"),
+        (r"\b(auth|authenticated|authentication|logged.in|authorized account|login)\b", "authenticated_evidence_review"),
         (r"\b(secret exposure|sensitive data|data leak|leaked data|exposed key)\b", "secret_exposure_review"),
     )
     for pattern, task in local_rules:
