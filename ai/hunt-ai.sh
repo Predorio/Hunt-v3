@@ -10,4 +10,8 @@ source "$ROOT/core/safety.sh"
 
 hunt_stop_check
 hunt_require_cmd python3
+if [[ "${1:-}" == "key" ]]; then
+  shift
+  exec python3 "$ROOT/ai/provider_keys.py" "$@"
+fi
 exec python3 "$ROOT/ai/agent.py" "$@"

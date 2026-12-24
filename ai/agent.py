@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """HUNT AI: chat over findings, with policy-gated tool use."""
 import argparse
-import getpass
 import json
 import os
 import re
@@ -149,8 +148,11 @@ def main(argv=None):
         print("Each request displays its exact JSON body and requires a fresh SEND.")
         print("Redaction is best-effort; review each payload before approving it.")
         credential_loader = lambda: load_cloud_credential(args.provider, provider["key_env"])
-    agent = Agent(LLM(args.provider, model, "", credential_loader=credential_loader), Runner(args.label, host),
-                  args.mode, args.preview)
+    try:
+        client = LLM(args.provider, model, "", credential_loader=credential_loader)
+    except LLMError as exc:
+        raise SystemExit(str(exc)) from None
+    agent = Agent(client, Runner(args.label, host), args.mode, args.preview)
     audit("session", provider=args.provider, model=model, host=host, mode=args.mode)
     print(f"HUNT AI {args.mode} mode. Type 'exit' to quit, 'findings' to list them.")
     while True:
@@ -163,9 +165,14 @@ def main(argv=None):
             elif question:
                 sent = question if args.provider == "local" else "\n".join((redact(x, 2000) for x in question.splitlines()))
                 print("\n" + agent.ask(sent))
-                print(f"[requests this session: {agent.llm.requests}]")
+                if agent.llm.is_local:
+                    print(f"[requests this session: {agent.llm.requests}]")
+                elif agent.llm.requests_remaining is not None:
+                    print(f"[cloud requests remaining this month: {agent.llm.requests_remaining}]")
         except LLMError as exc:
             print(exc)
+            if agent.llm.requests_remaining is not None:
+                print(f"[cloud requests remaining this month: {agent.llm.requests_remaining}]")
         except (EOFError, KeyboardInterrupt):
             break
 

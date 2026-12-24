@@ -3,6 +3,7 @@ import getpass
 import ipaddress
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -21,29 +22,43 @@ class LLMError(Exception):
     pass
 
 
-CLOUD_BUDGET_POLICY = RequestBudgetPolicy(
-    max_requests=10, max_output_tokens=1500, timeout_seconds=120,
-    max_retries=0, max_estimated_cost=None,
-)
+def cloud_monthly_limit(environ=None):
+    """Read a strict 1..1000 monthly cloud request limit (default 100)."""
+    values = os.environ if environ is None else environ
+    raw = values.get("HUNT_CLOUD_MONTHLY_LIMIT", "100")
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,4}", raw):
+        raise LLMError("HUNT_CLOUD_MONTHLY_LIMIT must be an integer from 1 to 1000.")
+    limit = int(raw)
+    if not 1 <= limit <= 1000:
+        raise LLMError("HUNT_CLOUD_MONTHLY_LIMIT must be an integer from 1 to 1000.")
+    return limit
 
 
-def reserve_cloud_budget():
+def reserve_cloud_budget(monthly_limit=None):
     """Reserve one cloud request in the durable UTC-month ledger."""
     private_ai = ROOT / "private" / "ai"
     for item in (private_ai, private_ai.parent):
         if item.is_symlink():
             raise LLMError("Cloud budget storage path is unsafe.")
+    limit = cloud_monthly_limit() if monthly_limit is None else monthly_limit
+    policy = RequestBudgetPolicy(
+        max_requests=limit, max_output_tokens=1500, timeout_seconds=120,
+        max_retries=0, max_estimated_cost=None,
+    )
     try:
         private_ai.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(private_ai, 0o700)
-        reserve_persistent_request(
+        return reserve_persistent_request(
             private_ai / "cloud-budget.sqlite3", "cloud-global",
-            time.strftime("%Y-%m", time.gmtime()), CLOUD_BUDGET_POLICY,
-            CLOUD_BUDGET_POLICY.max_output_tokens, estimated_cost=None,
+            time.strftime("%Y-%m", time.gmtime()), policy,
+            policy.max_output_tokens, estimated_cost=None,
         )
-    except (OSError, PersistentBudgetError):
+    except PersistentBudgetError as exc:
+        if "quota exhausted" in str(exc):
+            raise LLMError("Monthly cloud request limit reached (0 requests remaining).") from None
         raise LLMError("Cloud request budget blocked the request; the ledger may be unavailable or damaged.") from None
-
+    except OSError:
+        raise LLMError("Cloud request budget blocked the request; the ledger may be unavailable or damaged.") from None
 
 def load_cloud_credential(provider_id, key_env, prompt_fn=None, environ=None):
     """Prefer the encrypted vault; fall back only when no vault is configured."""
@@ -102,9 +117,18 @@ class LLM:
         if self.is_local:
             validate_local_url(base_url)
         self.url = base_url + "/chat/completions"
-        self.model, self.key, self.requests = model, key, 0
-        self.credential_loader = credential_loader
-        self.budget_reserver = budget_reserver or reserve_cloud_budget
+        self.model, self.requests = model, 0
+        self.monthly_limit = cloud_monthly_limit() if not self.is_local else None
+        # Unlock once at session creation, before SEND or quota reservation.
+        # The key remains only in this in-memory client for this session.
+        try:
+            self.key = (credential_loader() if credential_loader else key) if not self.is_local else ""
+        except LLMError:
+            raise
+        except Exception:
+            raise LLMError("Cloud credential unavailable; no provider fallback was attempted.") from None
+        self.budget_reserver = budget_reserver or (lambda: reserve_cloud_budget(self.monthly_limit))
+        self.requests_remaining = None
         self.consent = consent or confirm_cloud_send
 
     def chat(self, messages, tools):
@@ -124,17 +148,16 @@ class LLM:
         key = ""
         if not self.is_local:
             try:
-                self.budget_reserver()
-            except LLMError:
+                reservation = self.budget_reserver()
+                if isinstance(reservation, dict):
+                    self.requests_remaining = reservation.get("requests_remaining")
+            except LLMError as exc:
+                if "0 requests remaining" in str(exc):
+                    self.requests_remaining = 0
                 raise
             except Exception:
                 raise LLMError("Cloud request budget blocked the request; refusing to send.") from None
-            try:
-                key = self.credential_loader() if self.credential_loader else self.key
-            except LLMError:
-                raise
-            except Exception:
-                raise LLMError("Cloud credential unavailable; no provider fallback was attempted.") from None
+            key = self.key
 
         headers = {"Content-Type": "application/json", "User-Agent": "hunt-ai"}
         if not self.is_local and key:

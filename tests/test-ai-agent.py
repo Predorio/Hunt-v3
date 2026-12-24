@@ -375,7 +375,7 @@ class Tests(unittest.TestCase):
                 budget_reserver=lambda: events.append("budget"),
             )
             self.assertEqual(client.chat([{"role": "user", "content": "test"}], [])["content"], "ok")
-            self.assertEqual(events, ["send", "budget", "key"])
+            self.assertEqual(events, ["key", "send", "budget"])
             self.assertEqual(len(seen), 1)
         finally:
             server.shutdown()
@@ -440,7 +440,7 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         from provider_vault import ProviderVaultError
         prompts = []
-        with patch.object(llm, "vault_status", return_value={"configured": True}), \\
+        with patch.object(llm, "vault_status", return_value={"configured": True}), \
              patch.object(llm, "get_provider_credential",
                           side_effect=ProviderVaultError("simulated damaged vault")):
             with self.assertRaisesRegex(llm.LLMError, "no fallback"):
@@ -448,6 +448,73 @@ class Tests(unittest.TestCase):
                                           prompt_fn=lambda prompt: prompts.append(prompt) or "FAKE",
                                           environ={"GROQ_API_KEY": "FAKE_ENV"})
         self.assertEqual(prompts, [])
+
+    def test_key_management_commands_use_hidden_input_and_vault_functions(self):
+        from unittest.mock import patch
+        import provider_keys
+        with patch.object(provider_keys.getpass, "getpass", return_value="FAKE_API_KEY") as hidden, \
+             patch.object(provider_keys, "set_provider_credential") as save:
+            self.assertEqual(provider_keys.main(["set", "groq"]), 0)
+            hidden.assert_called_once()
+            save.assert_called_once()
+            self.assertEqual(save.call_args.args[1:], ("groq", "FAKE_API_KEY"))
+        with patch.object(provider_keys, "remove_provider_credential") as remove:
+            self.assertEqual(provider_keys.main(["remove", "groq"]), 0)
+            remove.assert_called_once()
+        with patch.object(provider_keys, "vault_status", return_value={"configured": True}), \
+             patch.object(provider_keys, "verify_vault_unlock", return_value=["groq", "gemini"]):
+            self.assertEqual(provider_keys.main(["status", "groq"]), 0)
+        with patch.object(provider_keys, "vault_status", return_value={"configured": True}), \
+             patch.object(provider_keys, "verify_vault_unlock", return_value=["gemini"]):
+            self.assertEqual(provider_keys.main(["status", "groq"]), 1)
+
+    def test_cloud_monthly_limit_defaults_and_validates_bounds(self):
+        self.assertEqual(llm.cloud_monthly_limit({}), 100)
+        self.assertEqual(llm.cloud_monthly_limit({"HUNT_CLOUD_MONTHLY_LIMIT": "1"}), 1)
+        self.assertEqual(llm.cloud_monthly_limit({"HUNT_CLOUD_MONTHLY_LIMIT": "1000"}), 1000)
+        for value in ("0", "1001", "-1", "1.5", " 5", "abc", ""):
+            with self.subTest(value=value), self.assertRaises(llm.LLMError):
+                llm.cloud_monthly_limit({"HUNT_CLOUD_MONTHLY_LIMIT": value})
+
+    def test_cloud_budget_enforces_limit_and_reports_remaining(self):
+        first = llm.reserve_cloud_budget(1)
+        self.assertEqual(first["requests_remaining"], 0)
+        with self.assertRaisesRegex(llm.LLMError, "0 requests remaining"):
+            llm.reserve_cloud_budget(1)
+
+    def test_cloud_credential_unlocks_before_send_and_is_cached(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        events = []
+        try:
+            client = llm.LLM(
+                "groq", "m", "", consent=lambda _: events.append("send") or "SEND",
+                credential_loader=lambda: events.append("unlock") or "FAKE_SESSION_KEY",
+                budget_reserver=lambda: events.append("budget") or {"requests_remaining": 99},
+            )
+            self.assertEqual(events, ["unlock"])
+            self.assertEqual(client.chat([{"role": "user", "content": "one"}], [])["content"], "ok")
+            self.assertEqual(client.chat([{"role": "user", "content": "two"}], [])["content"], "ok")
+            self.assertEqual(events, ["unlock", "send", "budget", "send", "budget"])
+            self.assertEqual(client.key, "FAKE_SESSION_KEY")
+            self.assertEqual(client.requests_remaining, 99)
+            self.assertEqual(len(seen), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_failed_unlock_happens_before_send_and_budget(self):
+        events = []
+        def fail_unlock():
+            events.append("unlock")
+            raise llm.LLMError("vault unlock failed")
+        with self.assertRaisesRegex(llm.LLMError, "unlock failed"):
+            llm.LLM("groq", "m", "", consent=lambda _: events.append("send") or "SEND",
+                    credential_loader=fail_unlock,
+                    budget_reserver=lambda: events.append("budget"))
+        self.assertEqual(events, ["unlock"])
 
     def test_cloud_credential_environment_then_prompt_fallback(self):
         from unittest.mock import patch

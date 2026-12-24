@@ -8,7 +8,7 @@ TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 export HUNT_VAULT_TEST_ROOT="$TEST_ROOT"
 export HUNT_VAULT_TEST_MODULE="$ROOT/ai/provider_vault.py"
-export HUNT_AI_CONTROLLER="$ROOT/ai/hunt-ai.py"
+export HUNT_VAULT_TEST_AI="$ROOT/ai"
 export HUNT_ROOT="$TEST_ROOT"
 export HUNT_VAULT_TEST_SECRET="vault-test-api-key-never-use-real-credentials"
 export HUNT_VAULT_TEST_PASSPHRASE="correct-horse-battery-staple"
@@ -62,19 +62,19 @@ if grep -q "$HUNT_VAULT_TEST_SECRET" "$VAULT"; then
   exit 1
 fi
 echo "PASS: API key is encrypted at rest with private permissions"
-# Exercise the real HUNT controller: it must decrypt the local profile only
-# after the age passphrase prompt, without reading a plaintext fallback.
+# Exercise the current agent LLM credential loader. The key is checked
+# inside the test process and is never printed into the log.
 expect -c '
   set timeout 30
-  spawn python3 -c {import importlib.util,os; s=importlib.util.spec_from_file_location("huntai",os.environ["HUNT_AI_CONTROLLER"]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); cfg,key=m.load_config(); print("CONTROLLER_KEY="+key)}
+  spawn python3 -c {import os,sys; sys.path.insert(0,os.environ["HUNT_VAULT_TEST_AI"]); import llm; key=llm.load_cloud_credential("local_openai_compatible",""); assert key==os.environ["HUNT_VAULT_TEST_SECRET"]; print("PASS: current LLM loader reads encrypted provider key")}
   expect -re "(?i).*passphrase.*:"
   send "$env(HUNT_VAULT_TEST_PASSPHRASE)\r"
   expect eof
   set result [wait]
   exit [lindex $result 3]
-' >"$TEST_ROOT/controller.log" 2>&1
-grep -q "CONTROLLER_KEY=$HUNT_VAULT_TEST_SECRET" "$TEST_ROOT/controller.log"
-echo "PASS: HUNT controller loads the key from the encrypted local vault"
+' >"$TEST_ROOT/agent-loader.log" 2>&1
+grep -q "PASS: current LLM loader reads encrypted provider key" "$TEST_ROOT/agent-loader.log"
+echo "PASS: current agent credential loader unlocks the encrypted provider key"
 
 
 # Correct passphrase returns the expected key only to the test process.
