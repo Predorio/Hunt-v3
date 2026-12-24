@@ -40,16 +40,33 @@ class Tests(unittest.TestCase):
         self.assertNotIn("s3cr3t", findings.redact("Cookie: sid=s3cr3t"))
         self.assertNotIn("s3cr3t", findings.redact("password=s3cr3t"))
 
-    def test_policy(self):
-        runner = tools.Runner("t", HOST, budget=1, ask=lambda _: "no")
+    def test_every_tool_run_requires_fresh_approval(self):
+        answers = iter(["APPROVE", "no"])
+        prompts = []
+        runner = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), next(answers))[1])
         self.assertIn("status 0", runner.run("fingerprint"))
-        self.assertIn("declined", runner.run("fingerprint"))  # budget used up
-        self.assertIn("declined", runner.run("dalfox"))       # active always asks
+        self.assertIn("declined", runner.run("fingerprint"))
+        self.assertEqual(len(prompts), 2)
+        self.assertTrue(all("APPROVE" in prompt for prompt in prompts))
+        self.assertEqual(len((tmp / "fingerprint.ran").read_text().splitlines()), 1)
+
+    def test_active_tool_also_requires_approval(self):
+        runner = tools.Runner("t", HOST, ask=lambda _: "no")
+        self.assertIn("declined", runner.run("dalfox"))
         self.assertFalse((tmp / "dalfox.ran").exists())
+
+    def test_unknown_and_out_of_scope_tools_are_refused(self):
+        runner = tools.Runner("t", HOST, ask=lambda _: "APPROVE")
         self.assertIn("Refused", runner.run("sqlmap"))
         self.assertIn("Refused", tools.Runner("t", "evil.test").run("fingerprint"))
+
+    def test_stop_refuses_without_prompt_or_execution(self):
+        prompts = []
+        runner = tools.Runner("t", HOST, ask=lambda prompt: (prompts.append(prompt), "APPROVE")[1])
         write("STOP", "")
         self.assertIn("STOP", runner.run("fingerprint"))
+        self.assertEqual(prompts, [])
+        self.assertFalse((tmp / "fingerprint.ran").exists())
 
     def test_approved_run_gets_filtered_urls(self):
         write("modules/dalfox.sh", '#!/bin/bash\ncat "$2" > "$HUNT_ROOT/seen"\n')
@@ -76,7 +93,7 @@ class Tests(unittest.TestCase):
         server = HTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
-        bot = agent.Agent(llm.LLM("local", "m", ""), tools.Runner("t", HOST), "agent")
+        bot = agent.Agent(None, tools.Runner("t", HOST, ask=lambda _: "APPROVE"), "agent")
         self.assertEqual(bot.ask("check it"), "Done.")
         server.shutdown()
         self.assertTrue((tmp / "fingerprint.ran").exists())

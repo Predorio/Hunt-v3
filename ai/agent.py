@@ -88,7 +88,6 @@ class Agent:
             messages = [{"role": "system", "content": system}] + [m for t in self.turns for m in t]
             if self.preview:
                 print("--- sending ---\n" + json.dumps(messages, indent=1) + "\n---")
-            # The last step gets no tools, so the model has to answer.
             reply = self.llm.chat(messages, tool_specs(self.mode) if step < MAX_STEPS - 1 else [])
             calls = (reply.get("tool_calls") or [])[:1]
             message = {"role": "assistant", "content": reply.get("content") or ""}
@@ -113,7 +112,6 @@ def main(argv=None):
     parser.add_argument("--mode", choices=["findings", "ask", "agent"], default="ask")
     parser.add_argument("--provider", choices=sorted(PROVIDERS), default="groq")
     parser.add_argument("--model")
-    parser.add_argument("--budget", type=int, default=3, help="discovery runs allowed without approval")
     parser.add_argument("--lab", action="store_true", help="confirm this is practice data")
     parser.add_argument("--preview", action="store_true", help="print everything before it is sent")
     args = parser.parse_args(argv)
@@ -143,7 +141,7 @@ def main(argv=None):
         if input("Type SEND to agree for this session: ").strip() != "SEND":
             raise SystemExit("Nothing was sent.")
         key = os.environ.get(provider["key_env"]) or getpass.getpass(f"{args.provider} API key (not saved): ")
-    agent = Agent(LLM(args.provider, model, key.strip()), Runner(args.label, host, max(0, args.budget)),
+    agent = Agent(LLM(args.provider, model, key.strip()), Runner(args.label, host),
                   args.mode, args.preview)
     audit("session", provider=args.provider, model=model, host=host, mode=args.mode)
     print(f"HUNT AI {args.mode} mode. Type 'exit' to quit, 'findings' to list them.")

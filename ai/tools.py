@@ -25,8 +25,8 @@ MODULES = {
 
 
 class Runner:
-    def __init__(self, label, host, budget=3, ask=input):
-        self.label, self.host, self.budget, self.ask = label, host, budget, ask
+    def __init__(self, label, host, ask=input):
+        self.label, self.host, self.ask = label, host, ask
 
     def run(self, name):
         if name not in MODULES:
@@ -63,15 +63,11 @@ class Runner:
                     stream.write("\n".join(urls) + "\n")
                 args, count = [self.label, filtered], len(urls)
 
-            if tier == "discovery" and self.budget > 0:
-                self.budget -= 1
-                print(f"\n> Running {name} on {self.host} ({self.budget} automatic runs left)")
-            else:
-                rate = os.environ.get("MAX_HTTP_RATE", "module default")
-                print(f"\nApproval needed: {name} ({tier}) - {purpose}")
-                print(f"Target: {self.host} | workspace: {self.label} | URLs: {count or 'set by module'} | rate: {rate}")
-                if self.ask("Type APPROVE to run: ").strip() != "APPROVE":
-                    return "The operator declined. Do not request this tool again unless asked."
+            rate = os.environ.get("MAX_HTTP_RATE", "module default")
+            print(f"\nApproval needed: {name} ({tier}) - {purpose}")
+            print(f"Target: {self.host} | workspace: {self.label} | URLs: {count or 'set by module'} | rate: {rate}")
+            if self.ask("Type APPROVE to run this tool once: ").strip() != "APPROVE":
+                return "The operator declined. Do not request this tool again unless asked."
 
             command = [policy.trusted_bash_path(), str(ROOT / "modules" / f"{name}.sh"), *args]
             env = {**policy.module_environment(), "HUNT_ROOT": str(ROOT),
