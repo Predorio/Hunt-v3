@@ -10,6 +10,8 @@ import policy
 from findings import collect, redact
 from llm import LLM, LLMError, PROVIDERS, load_cloud_credential
 from tools import MODULES, Runner
+from hybrid_router import classify_task, decide_route
+from routing_preferences import load_preference, RoutingPreferenceError
 
 MAX_STEPS = 4
 KEEP_TURNS = 3
@@ -60,6 +62,13 @@ class Agent:
     def __init__(self, llm, runner, mode, preview=False):
         self.llm, self.runner, self.mode, self.preview = llm, runner, mode, preview
         self.turns = []
+
+    def set_client(self, client):
+        previous = (getattr(self.llm, "name", None), getattr(self.llm, "model", None))
+        current = (getattr(client, "name", None), getattr(client, "model", None))
+        if previous != current:
+            self.turns = []  # never carry Local-only history into a Cloud request
+        self.llm = client
 
     def call_tool(self, name, arguments):
         found = collect(self.runner.label, self.runner.host)
@@ -118,8 +127,10 @@ def main(argv=None):
     parser.add_argument("label")
     parser.add_argument("host")
     parser.add_argument("--mode", choices=["findings", "ask", "agent"], default="ask")
-    parser.add_argument("--provider", choices=sorted(PROVIDERS), default="groq")
-    parser.add_argument("--model")
+    parser.add_argument("--provider", choices=sorted(PROVIDERS), default="groq",
+                        help="Cloud provider used only when Cloud routing is selected")
+    parser.add_argument("--model", help="Cloud model override")
+    parser.add_argument("--local-model", help="Local model override; otherwise HUNT_LOCAL_MODEL or providers.json")
     parser.add_argument("--lab", action="store_true", help="confirm this is practice data")
     parser.add_argument("--preview", action="store_true", help="print everything before it is sent")
     args = parser.parse_args(argv)
@@ -129,53 +140,99 @@ def main(argv=None):
         raise SystemExit("Invalid target label.")
     host = policy.normalize_target_host(args.host)
     policy.scope_check(host)
-
     if args.mode == "findings":
         found = collect(args.label, host)
         for number in range(1, max(1, (len(found) + 19) // 20) + 1):
             print(page(found, number))
         return
 
-    provider = PROVIDERS[args.provider]
-    model = args.model or provider["model"]
-    if not model:
-        raise SystemExit(f"Choose a model with --model for {args.provider}.")
-    if provider.get("lab_only") and not args.lab:
-        raise SystemExit(f"{args.provider} free tier may use and review your data. Use --lab for practice targets only.")
-    credential_loader = None
-    if args.provider != "local":
-        print(f"\nCloud provider: {args.provider} ({model}).")
-        print("Each request displays its exact JSON body and requires a fresh SEND.")
-        print("Redaction is best-effort; review each payload before approving it.")
-        credential_loader = lambda: load_cloud_credential(args.provider, provider["key_env"])
+    preference_path = policy.ROOT / "private" / "ai" / "routing-preference.json"
     try:
-        client = LLM(args.provider, model, "", credential_loader=credential_loader)
-    except LLMError as exc:
-        raise SystemExit(str(exc)) from None
-    agent = Agent(client, Runner(args.label, host), args.mode, args.preview)
-    audit("session", provider=args.provider, model=model, host=host, mode=args.mode)
-    print(f"HUNT AI {args.mode} mode. Type 'exit' to quit, 'findings' to list them.")
+        preference = load_preference(preference_path)
+    except RoutingPreferenceError as exc:
+        raise SystemExit("Hybrid routing preference is unsafe: " + str(exc)) from None
+
+    local_model = (args.local_model or os.environ.get("HUNT_LOCAL_MODEL")
+                   or PROVIDERS["local"].get("model") or "").strip()
+    local_available = bool(local_model)
+    if local_available:
+        try:
+            llm.validate_local_url(PROVIDERS["local"]["base_url"])
+        except (ValueError, KeyError, TypeError):
+            local_available = False
+
+    cloud_provider = args.provider
+    cloud_model = args.model or PROVIDERS.get(cloud_provider, {}).get("model", "")
+    cloud_config = ({"provider": cloud_provider, "model": cloud_model}
+                    if cloud_provider != "local" and cloud_model else None)
+    clients = {}
+    agent = Agent(None, Runner(args.label, host), args.mode, args.preview)
+    audit("session", preference=preference, host=host, mode=args.mode)
+    print(f"HUNT AI {args.mode} mode. Routing preference: {preference.upper()}.")
+    print("Type 'exit' to quit, 'findings' to list findings.")
+    if not local_available:
+        print("Local model is not configured. Set HUNT_LOCAL_MODEL or pass --local-model; no Cloud fallback will occur.")
+
     while True:
         try:
             question = input("\nyou> ").strip()
-            if question == "exit":
-                break
+            if question == "exit": break
             if question == "findings":
                 print(page(collect(args.label, host)))
-            elif question:
-                sent = question if args.provider == "local" else "\n".join((redact(x, 2000) for x in question.splitlines()))
-                print("\n" + agent.ask(sent))
-                if agent.llm.is_local:
-                    print(f"[requests this session: {agent.llm.requests}]")
-                elif agent.llm.requests_remaining is not None:
-                    print(f"[cloud requests remaining this month: {agent.llm.requests_remaining}]")
+                continue
+            if not question: continue
+
+            task = classify_task(question)
+            decision = decide_route(task, local_available, cloud_config,
+                                    preference=preference, send_confirmed=False)
+            if decision["route"] == "blocked":
+                print("Routing blocked: " + decision["reason"] + ". No provider request was sent.")
+                continue
+
+            if decision["route"] == "local":
+                provider_id, model = "local", local_model
+                if not local_available or not model:
+                    print("Routing blocked: the selected Local provider is unavailable. No fallback was attempted.")
+                    continue
+            elif decision["route"] == "cloud_pending_send":
+                provider_id, model = cloud_provider, cloud_model
+                if provider_id == "local" or not model:
+                    print("Routing blocked: the selected Cloud provider or model is unavailable. No fallback was attempted.")
+                    continue
+                provider = PROVIDERS[provider_id]
+                if provider.get("lab_only") and not args.lab:
+                    print(f"{provider_id} free tier may use and review your data. Use --lab for practice targets only.")
+                    continue
+            else:
+                print("Routing blocked: unsupported route decision. No provider request was sent.")
+                continue
+
+            cache_key = (provider_id, model)
+            if cache_key not in clients:
+                provider = PROVIDERS[provider_id]
+                loader = None if provider_id == "local" else (
+                    lambda p=provider_id, env=provider["key_env"]: load_cloud_credential(p, env))
+                try:
+                    clients[cache_key] = LLM(provider_id, model, "", credential_loader=loader)
+                except LLMError as exc:
+                    print("Selected provider unavailable: " + str(exc))
+                    continue
+
+            agent.set_client(clients[cache_key])
+            audit("route", preference=preference, task=task, provider=provider_id,
+                  model=model, reason=decision["reason"])
+            sent = question if provider_id == "local" else redact(question, 2000)
+            print("\n" + agent.ask(sent))
+            if agent.llm.is_local:
+                print(f"[requests this session: {agent.llm.requests}]")
+            elif agent.llm.requests_remaining is not None:
+                print(f"[cloud requests remaining this month: {agent.llm.requests_remaining}]")
         except LLMError as exc:
             print(exc)
-            if agent.llm.requests_remaining is not None:
+            if agent.llm is not None and agent.llm.requests_remaining is not None:
                 print(f"[cloud requests remaining this month: {agent.llm.requests_remaining}]")
         except (EOFError, KeyboardInterrupt):
             break
-
 
 if __name__ == "__main__":
     main()

@@ -535,5 +535,25 @@ class Tests(unittest.TestCase):
         self.assertNotIn("run_", json.dumps(agent.tool_specs("ask")))
 
 
+    def test_provider_selection_is_shown_before_each_request(self):
+        from contextlib import redirect_stdout
+        import io
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["local"]["base_url"]
+        llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        output = io.StringIO()
+        try:
+            client = llm.LLM("local", "test-model", "")
+            with redirect_stdout(output):
+                client.chat([{"role": "user", "content": "one"}], [])
+                client.chat([{"role": "user", "content": "two"}], [])
+            self.assertEqual(output.getvalue().count("Selected provider for this request: local (test-model)."), 2)
+            self.assertEqual(len(seen), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["local"]["base_url"] = old_url
+
+
 if __name__ == "__main__":
     unittest.main()

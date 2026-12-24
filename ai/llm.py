@@ -113,6 +113,7 @@ def confirm_cloud_send(payload):
 class LLM:
     def __init__(self, name, model, key, consent=None, credential_loader=None, budget_reserver=None):
         base_url = PROVIDERS[name]["base_url"]
+        self.name = name
         self.is_local = name == "local"
         if self.is_local:
             validate_local_url(base_url)
@@ -138,6 +139,7 @@ class LLM:
         # Serialize once: this exact string is both displayed for cloud consent
         # and encoded into the request body. A refusal makes no network request.
         payload = json.dumps(body, separators=(",", ":"), ensure_ascii=True)
+        print(f"Selected provider for this request: {self.name} ({self.model}).")
         if not self.is_local and self.consent(payload) != "SEND":
             raise LLMError("Cloud transfer declined; no request was made.")
         if policy_stop_active():

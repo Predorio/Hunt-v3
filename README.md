@@ -724,14 +724,41 @@ Chat over scan findings, with tools the model can request but cannot configure.
 
 Or choose 23 in `hunt.sh`.
 
+### Local / Cloud / Hybrid routing
+
+The routing preference is stored privately at `private/ai/routing-preference.json`
+with restrictive permissions. The default is **Hybrid**.
+
+    bash ai/hunt-ai.sh routing-preference show
+    bash ai/hunt-ai.sh routing-preference hybrid
+    bash ai/hunt-ai.sh routing-preference local
+    bash ai/hunt-ai.sh routing-preference cloud
+
+- **Local** uses only the configured loopback Local provider. If unavailable, HUNT stops the request.
+- **Cloud** uses Cloud only for explicit cloud-eligible task classes. Credential, session, raw-URL, authenticated-evidence and secret-analysis tasks always remain Local, even with Cloud selected. Every Cloud request still requires the existing exact request-body preview and fresh `SEND`.
+- **Hybrid** is Local-first. It never falls back to Cloud when Local is missing or fails.
+- Ambiguous or unclassified requests are conservatively treated as local-only. If Local is unavailable, HUNT blocks the request.
+- Classification is deterministic and local; the question is not sent to Cloud to decide whether it is safe to send.
+- HUNT prints the selected provider and model before each provider request. A provider error stops that request; there is no automatic retry, provider switch or fallback.
+
+Set a Local model with `HUNT_LOCAL_MODEL` or `--local-model`. Set a Cloud model with `--model` when the provider has no default.
+
 | Provider | Key variable | Notes |
 |---|---|---|
-| groq (default) | GROQ_API_KEY | free tier has tight limits |
+| groq (default Cloud provider) | GROQ_API_KEY | free tier has tight limits |
 | openrouter | OPENROUTER_API_KEY | needs --model with tool support |
-| gemini | GEMINI_API_KEY | free tier may use your data; requires --lab |
-| local | none | needs --model; any OpenAI-compatible server |
+| gemini | GEMINI_API_KEY | free tier may use and review your data; requires --lab |
+| local | none | literal loopback IP endpoint; model set with HUNT_LOCAL_MODEL or --local-model |
 
-- Each user brings their own key. It is never saved by HUNT AI.
+Manage Cloud credentials in the encrypted vault using hidden input:
+
+    bash ai/hunt-ai.sh key set groq
+    bash ai/hunt-ai.sh key status groq
+    bash ai/hunt-ai.sh key remove groq
+
+Cloud requests are limited to 100 per UTC month by default. Set `HUNT_CLOUD_MONTHLY_LIMIT`
+to an integer from 1 through 1000 to change the limit.
+
 - Every tool run, including discovery and fingerprinting, requires a fresh, single-use `APPROVE`. Declining approval prevents that run. sqlmap, commix, brute and crack are not available to the agent.
 - Before each cloud request, HUNT AI displays the exact JSON request body and requires a fresh `SEND`. Declining sends nothing and does not queue the payload. Local inference needs no `SEND` and ignores environment HTTP proxies; its endpoint must be a literal loopback IP. Redaction is best-effort.
 - The agent runs unauthenticated scans only.

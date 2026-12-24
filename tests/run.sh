@@ -41,6 +41,8 @@ run_test test-auth-hardening.sh
 run_test test-request-budget.sh
 run_test test-persistent-budget.sh
 run_test test-ai-agent.sh
+run_test test-hybrid-router.sh
+run_test test-routing-preferences.sh
 
 if command -v age >/dev/null 2>&1 && command -v expect >/dev/null 2>&1; then
   run_test test-provider-vault.sh
