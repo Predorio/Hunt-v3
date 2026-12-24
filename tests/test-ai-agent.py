@@ -207,6 +207,96 @@ class Tests(unittest.TestCase):
         self.assertEqual(seen[1]["messages"][-1]["role"], "tool")
         self.assertNotIn("hunter2", json.dumps(seen))
 
+    def cloud_server(self):
+        seen = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, seen
+
+    def test_cloud_decline_makes_no_request(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        shown = []
+        try:
+            client = llm.LLM("groq", "m", "test-key", consent=lambda payload: (shown.append(payload), "no")[1])
+            with self.assertRaisesRegex(llm.LLMError, "no request was made"):
+                client.chat([{"role": "user", "content": "private question"}], [])
+            self.assertEqual(len(shown), 1)
+            self.assertEqual(seen, [])
+            self.assertEqual(client.requests, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_changed_evidence_requires_send_again(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        answers = iter(["SEND", "no"])
+        shown = []
+        try:
+            client = llm.LLM("groq", "m", "", consent=lambda payload: (shown.append(payload), next(answers))[1])
+            self.assertEqual(client.chat([{"role": "user", "content": "finding F-1: old evidence"}], [])["content"], "ok")
+            with self.assertRaisesRegex(llm.LLMError, "no request was made"):
+                client.chat([{"role": "user", "content": "finding F-1: changed evidence"}], [])
+            self.assertEqual(len(shown), 2)
+            self.assertNotEqual(shown[0], shown[1])
+            self.assertEqual(len(seen), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_cloud_preview_is_exact_request_body(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        shown = []
+        try:
+            client = llm.LLM("groq", "m", "", consent=lambda payload: (shown.append(payload), "SEND")[1])
+            client.chat([{"role": "user", "content": "exact question"}], [])
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(shown[0], seen[0])
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_declined_agent_turn_is_not_queued(self):
+        client = llm.LLM("groq", "m", "", consent=lambda _: "no")
+        bot = agent.Agent(client, tools.Runner("t", HOST), "ask")
+        with self.assertRaises(llm.LLMError):
+            bot.ask("do not queue this question")
+        self.assertEqual(bot.turns, [])
+
+    def test_local_provider_requires_loopback_ip_url(self):
+        old_url = llm.PROVIDERS["local"]["base_url"]
+        try:
+            llm.PROVIDERS["local"]["base_url"] = "http://localhost:11434/v1"
+            with self.assertRaises(ValueError):
+                llm.LLM("local", "m", "")
+            llm.PROVIDERS["local"]["base_url"] = "http://192.0.2.10:11434/v1"
+            with self.assertRaises(ValueError):
+                llm.LLM("local", "m", "")
+            llm.PROVIDERS["local"]["base_url"] = "http://127.0.0.1:11434/v1"
+            self.assertTrue(llm.LLM("local", "m", "").is_local)
+        finally:
+            llm.PROVIDERS["local"]["base_url"] = old_url
+
     def test_ask_mode_cannot_run(self):
         bot = agent.Agent(None, tools.Runner("t", HOST), "ask")
         self.assertIn("Refused", bot.call_tool("run_fingerprint", "{}"))

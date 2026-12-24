@@ -78,14 +78,18 @@ class Agent:
         return result + f" New findings: {len(new)}.\n" + page({f["id"]: f for f in new[:20]})
 
     def ask(self, question):
+        # Keep an in-progress turn private until every cloud transfer is approved.
+        # A declined payload is discarded rather than retained for a later request.
+        if not self.llm.is_local:
+            question = redact(question, 2000)
         turn = [{"role": "user", "content": question}]
-        self.turns = (self.turns + [turn])[-KEEP_TURNS:]
+        candidate_turns = (self.turns + [turn])[-KEEP_TURNS:]
         system = PROMPT.format(host=self.runner.host, mode=MODES[self.mode])
         system += "\n\nCurrent findings:\n" + page(collect(self.runner.label, self.runner.host))
         for step in range(MAX_STEPS):
             if policy.configured_stop_file().exists():
                 return "STOP switch is active."
-            messages = [{"role": "system", "content": system}] + [m for t in self.turns for m in t]
+            messages = [{"role": "system", "content": system}] + [m for t in candidate_turns for m in t]
             if self.preview:
                 print("--- sending ---\n" + json.dumps(messages, indent=1) + "\n---")
             # The last step gets no tools so the model must answer instead of starting another run.
@@ -102,7 +106,10 @@ class Agent:
                 print(policy.terminal_safe(message["content"]))
             function = calls[0].get("function") or {}
             result = self.call_tool(str(function.get("name", "")), function.get("arguments"))
+            if not self.llm.is_local:
+                result = redact(result, 4000)
             turn.append({"role": "tool", "tool_call_id": calls[0].get("id", ""), "content": result})
+        self.turns = candidate_turns
         return "Step limit reached. Ask a follow-up to continue."
 
 
@@ -137,10 +144,9 @@ def main(argv=None):
         raise SystemExit(f"{args.provider} free tier may use and review your data. Use --lab for practice targets only.")
     key = ""
     if args.provider != "local":
-        print(f"\nThis session sends your questions, {host}, and redacted findings to {args.provider} ({model}).")
-        print("Redaction is best-effort. Use --preview to see the exact data.")
-        if input("Type SEND to agree for this session: ").strip() != "SEND":
-            raise SystemExit("Nothing was sent.")
+        print(f"\nCloud provider: {args.provider} ({model}).")
+        print("Each request displays its exact JSON body and requires a fresh SEND.")
+        print("Redaction is best-effort; review each payload before approving it.")
         key = os.environ.get(provider["key_env"]) or getpass.getpass(f"{args.provider} API key (not saved): ")
     agent = Agent(LLM(args.provider, model, key.strip()), Runner(args.label, host),
                   args.mode, args.preview)
@@ -158,7 +164,6 @@ def main(argv=None):
                 print("\n" + agent.ask(sent))
                 print(f"[requests this session: {agent.llm.requests}]")
         except LLMError as exc:
-            agent.turns = agent.turns[:-1]
             print(exc)
         except (EOFError, KeyboardInterrupt):
             break
