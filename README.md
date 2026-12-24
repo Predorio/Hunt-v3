@@ -733,6 +733,6 @@ Or choose 23 in `hunt.sh`.
 
 - Each user brings their own key. It is never saved by HUNT AI.
 - Every tool run, including discovery and fingerprinting, requires a fresh, single-use `APPROVE`. Declining approval prevents that run. sqlmap, commix, brute and crack are not available to the agent.
-- Cloud use needs `SEND` once per session. `--preview` prints what is sent. Redaction is best-effort.
+- Before each cloud request, HUNT AI displays the exact JSON request body and requires a fresh `SEND`. Declining sends nothing and does not queue the payload. Local inference needs no `SEND` and ignores environment HTTP proxies; its endpoint must be a literal loopback IP. Redaction is best-effort.
 - The agent runs unauthenticated scans only.
 - Model names and endpoints are in `ai/providers.json`.

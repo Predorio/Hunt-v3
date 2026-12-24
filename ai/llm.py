@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from policy import NoRedirect
+from policy import NoRedirect, configured_stop_file
 
 PROVIDERS = json.loads((Path(__file__).parent / "providers.json").read_text(encoding="utf-8"))
 
@@ -28,6 +28,10 @@ def validate_local_url(url):
     if not valid:
         raise ValueError("The local provider URL must use a literal loopback IP address.")
     return url
+
+
+def policy_stop_active():
+    return configured_stop_file().exists()
 
 
 def confirm_cloud_send(payload):
@@ -54,16 +58,19 @@ class LLM:
             body["tools"] = tools
         # Serialize once: this exact string is both displayed for cloud consent
         # and encoded into the request body. A refusal makes no network request.
-        payload = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
+        payload = json.dumps(body, separators=(",", ":"), ensure_ascii=True)
         if not self.is_local and self.consent(payload) != "SEND":
             raise LLMError("Cloud transfer declined; no request was made.")
+        if policy_stop_active():
+            raise LLMError("STOP switch is active; no request was made.")
         headers = {"Content-Type": "application/json", "User-Agent": "hunt-ai"}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key
         request = urllib.request.Request(self.url, payload.encode("utf-8"), headers)
         self.requests += 1
         try:
-            with urllib.request.build_opener(NoRedirect()).open(request, timeout=120) as response:
+            handlers = [urllib.request.ProxyHandler({})] if self.is_local else []
+            with urllib.request.build_opener(*handlers, NoRedirect()).open(request, timeout=120) as response:
                 data = json.loads(response.read(1024 * 1024))
             message = data["choices"][0]["message"]
             if not isinstance(message, dict):

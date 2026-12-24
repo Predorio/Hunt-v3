@@ -268,9 +268,10 @@ class Tests(unittest.TestCase):
         shown = []
         try:
             client = llm.LLM("groq", "m", "", consent=lambda payload: (shown.append(payload), "SEND")[1])
-            client.chat([{"role": "user", "content": "exact question"}], [])
+            client.chat([{"role": "user", "content": "exact \u202e question"}], [])
             self.assertEqual(len(seen), 1)
             self.assertEqual(shown[0], seen[0])
+            self.assertIn("\\u202e", shown[0])
         finally:
             server.shutdown()
             server.server_close()
@@ -295,6 +296,70 @@ class Tests(unittest.TestCase):
             llm.PROVIDERS["local"]["base_url"] = "http://127.0.0.1:11434/v1"
             self.assertTrue(llm.LLM("local", "m", "").is_local)
         finally:
+            llm.PROVIDERS["local"]["base_url"] = old_url
+
+    def test_second_question_includes_first_question_and_answer(self):
+        class FakeLLM:
+            is_local = True
+            def __init__(self):
+                self.calls = []
+            def chat(self, messages, tools):
+                self.calls.append(messages)
+                return {"role": "assistant", "content": "First answer." if len(self.calls) == 1 else "Second answer."}
+
+        client = FakeLLM()
+        bot = agent.Agent(client, tools.Runner("t", HOST), "ask")
+        self.assertEqual(bot.ask("First question?"), "First answer.")
+        self.assertEqual(bot.ask("Second question?"), "Second answer.")
+        second = json.dumps(client.calls[1])
+        self.assertIn("First question?", second)
+        self.assertIn("First answer.", second)
+        self.assertIn("Second question?", second)
+
+    def test_stop_after_send_prevents_cloud_request(self):
+        server, seen = self.cloud_server()
+        old_url = llm.PROVIDERS["groq"]["base_url"]
+        llm.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        try:
+            def approve_then_stop(_payload):
+                write("STOP", "")
+                return "SEND"
+            client = llm.LLM("groq", "m", "", consent=approve_then_stop)
+            with self.assertRaisesRegex(llm.LLMError, "STOP switch"):
+                client.chat([{"role": "user", "content": "stop test"}], [])
+            self.assertEqual(seen, [])
+            self.assertEqual(client.requests, 0)
+        finally:
+            (tmp / "STOP").unlink(missing_ok=True)
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["groq"]["base_url"] = old_url
+
+    def test_local_provider_ignores_http_proxy(self):
+        server, seen = self.cloud_server()
+        proxy, proxy_seen = self.cloud_server()
+        old_url = llm.PROVIDERS["local"]["base_url"]
+        old_proxy = os.environ.get("http_proxy")
+        old_upper = os.environ.get("HTTP_PROXY")
+        llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        os.environ["http_proxy"] = f"http://127.0.0.1:{proxy.server_port}"
+        os.environ.pop("HTTP_PROXY", None)
+        try:
+            client = llm.LLM("local", "m", "")
+            self.assertEqual(client.chat([{"role": "user", "content": "local only"}], [])["content"], "ok")
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(proxy_seen, [])
+        finally:
+            if old_proxy is None:
+                os.environ.pop("http_proxy", None)
+            else:
+                os.environ["http_proxy"] = old_proxy
+            if old_upper is not None:
+                os.environ["HTTP_PROXY"] = old_upper
+            server.shutdown()
+            server.server_close()
+            proxy.shutdown()
+            proxy.server_close()
             llm.PROVIDERS["local"]["base_url"] = old_url
 
     def test_ask_mode_cannot_run(self):
