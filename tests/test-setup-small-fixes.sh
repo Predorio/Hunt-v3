@@ -67,22 +67,31 @@ sed -n '/^#!/data\/data\/com.termux\/files\/usr\/bin\/bash$/,/^NIKTOWRAP$/p' "$T
 if cmp -s "$TMP/expected-termux-wrapper.txt" "$TMP/actual-termux-wrapper.txt"; then ok "Termux Nikto wrapper contents are unchanged"; else bad "Termux Nikto wrapper changed"; fi
 cat > "$TMP/run-nikto.sh" <<'RUN'
 log() { :; }; warn() { :; }
-checkout_tool() { mkdir -p "$HOME/nikto/program"; printf '#!/usr/bin/env perl\nprint "nikto";\n' > "$HOME/nikto/program/nikto.pl"; }
+checkout_tool() { : > "$CHECKOUT_MARKER"; mkdir -p "$HOME/nikto/program"; printf '#!/usr/bin/env perl\nprint "nikto";\n' > "$HOME/nikto/program/nikto.pl"; }
 FAILED=()
 source "$SECTION"
 RUN
 for platform in termux debian; do
   home="$TMP/nikto-$platform"; prefix="$TMP/prefix-$platform"; mkdir -p "$home" "$prefix/bin"; : > "$home/.bashrc"
-  HOME="$home" HUNT_PLATFORM="$platform" PREFIX="$prefix" SECTION="$TMP/nikto.sh" PATH="$TMP/bin" /bin/bash "$TMP/run-nikto.sh"
+  CHECKOUT_MARKER="$TMP/checkout-$platform" HOME="$home" HUNT_PLATFORM="$platform" PREFIX="$prefix" SECTION="$TMP/nikto.sh" PATH="$TMP/bin" /bin/bash "$TMP/run-nikto.sh"
   if [[ "$platform" == termux ]]; then wrapper="$prefix/bin/nikto"; shebang='#!/data/data/com.termux/files/usr/bin/bash'; else wrapper="$home/.local/bin/nikto"; shebang='#!/usr/bin/env bash'; fi
   if [[ -f "$wrapper" ]] && [[ "$(sed -n '1p' "$wrapper")" == "$shebang" ]]; then ok "$platform Nikto wrapper location and shebang"; else bad "$platform Nikto wrapper location/shebang wrong"; fi
   if [[ "$platform" == debian ]]; then
     if grep -Fqx "export PATH=\"\$PATH:$home/.local/bin\"" "$home/.bashrc"; then ok "Debian adds ~/.local/bin to PATH"; else bad "Debian Nikto PATH line missing"; fi
     before="$(wc -l < "$home/.bashrc")"
-    HOME="$home" HUNT_PLATFORM=debian PREFIX="$prefix" SECTION="$TMP/nikto.sh" PATH="$TMP/bin:$home/.local/bin" /bin/bash "$TMP/run-nikto.sh"
+    CHECKOUT_MARKER="$TMP/checkout-debian-rerun" HOME="$home" HUNT_PLATFORM=debian PREFIX="$prefix" SECTION="$TMP/nikto.sh" PATH="$TMP/bin:$home/.local/bin" /bin/bash "$TMP/run-nikto.sh"
     after="$(wc -l < "$home/.bashrc")"
     if [[ "$before" == "$after" ]]; then ok "Debian Nikto PATH append is idempotent"; else bad "Debian Nikto PATH line duplicated"; fi
   fi
 done
-echo "Linux setup small-fixes tests: $pass passed, $fail failed"
+
+# A Linux package already on PATH should satisfy the command check.
+mkdir -p "$TMP/system-bin" "$TMP/nikto-system"
+printf '#!/bin/sh\\nexit 0\\n' > "$TMP/system-bin/nikto"
+chmod +x "$TMP/system-bin/nikto"
+CHECKOUT_MARKER="$TMP/checkout-system"
+HOME="$TMP/nikto-system" HUNT_PLATFORM=debian PREFIX="$TMP/prefix-system" SECTION="$TMP/nikto.sh" PATH="$TMP/system-bin:$TMP/bin" /bin/bash "$TMP/run-nikto.sh"
+if [[ ! -e "$CHECKOUT_MARKER" ]] && [[ ! -e "$TMP/nikto-system/.local/bin/nikto" ]]; then ok "Linux packaged Nikto is reused without a source checkout"; else bad "Linux packaged Nikto was shadowed by a source wrapper"; fi
+
+echo "Linux setup small-fixes tests: $pass passed, $fail failed" $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
