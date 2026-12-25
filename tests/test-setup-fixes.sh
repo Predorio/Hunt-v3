@@ -3,6 +3,7 @@
 # nuclei empty-category severity fallback.
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+HUNT_ROOT="$ROOT"
 pass=0; fail=0
 check() { if [ "$1" -eq 0 ]; then echo "PASS: $2"; pass=$((pass+1)); else echo "FAIL: $2"; fail=$((fail+1)); fi; }
 TMP="$(mktemp -d)"

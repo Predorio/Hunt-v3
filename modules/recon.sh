@@ -412,7 +412,7 @@ PYEOF
   nuclei_template_picker || true
   if [ "${#NUCLEI_TEMPLATE_ARGS[@]}" -gt 0 ]; then
     run_step "Nuclei (templates)" 0 -- \
-      nuclei_run_with_empty_category_fallback "$SEV" live_this_run.txt "$NRL" "${NUCLEI_TEMPLATE_ARGS[@]}"
+      nuclei -l live_this_run.txt "${NUCLEI_TEMPLATE_ARGS[@]}" -rl "$NRL" -c 10 -silent -o nuclei.txt
   else
     run_step "Nuclei ($SEV)" 0 -- \
       nuclei -l live_this_run.txt -severity "$SEV" -rl "$NRL" -c 10 -silent -o nuclei.txt
