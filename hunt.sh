@@ -14,14 +14,14 @@ source "$ROOT/core/runner.sh"
 source "$ROOT/core/report.sh"
 
 # Keep the menu usable if no optional color theme has been sourced.
-C_MAGENTA="${C_MAGENTA:-$(printf '\\033[35m')}"
-C_RESET="${C_RESET:-$(printf '\\033[0m')}"
-C_CYAN="${C_CYAN:-$(printf '\\033[36m')}"
-C_BOLD="${C_BOLD:-$(printf '\\033[1m')}"
-C_DIM="${C_DIM:-$(printf '\\033[2m')}"
-C_YELLOW="${C_YELLOW:-$(printf '\\033[33m')}"
-C_RED="${C_RED:-$(printf '\\033[31m')}"
-C_GREEN="${C_GREEN:-$(printf '\\033[32m')}"
+C_MAGENTA="${C_MAGENTA:-$(printf '\033[35m')}"
+C_RESET="${C_RESET:-$(printf '\033[0m')}"
+C_CYAN="${C_CYAN:-$(printf '\033[36m')}"
+C_BOLD="${C_BOLD:-$(printf '\033[1m')}"
+C_DIM="${C_DIM:-$(printf '\033[2m')}"
+C_YELLOW="${C_YELLOW:-$(printf '\033[33m')}"
+C_RED="${C_RED:-$(printf '\033[31m')}"
+C_GREEN="${C_GREEN:-$(printf '\033[32m')}"
 
 tmux_for() {
   # Target-specific tmux session names -- the original toolkit's hunt.sh
