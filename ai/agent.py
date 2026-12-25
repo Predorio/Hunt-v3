@@ -19,11 +19,9 @@ KEEP_TURNS = 3
 FINDING_ID_RE = re.compile(r"\bF-[0-9a-f]{6}\b", re.IGNORECASE)
 
 
-def _page_finding_ids(found, number=1):
-    """Return only IDs present on the specific findings page sent to the model."""
-    items = list(found.values())
-    start = (max(1, number) - 1) * 20
-    return {item["id"].casefold() for item in items[start:start + 20]}
+def _finding_ids_in_content(content):
+    """Return only finding IDs actually present in content sent to the model."""
+    return {value.casefold() for value in FINDING_ID_RE.findall(content)}
 
 PROMPT = """You are HUNT AI, helping an operator with authorized security testing of {host}.
 Reason about the evidence and talk plainly. Cite finding IDs (like F-1a2b3c) for every claim about the target.
@@ -109,7 +107,7 @@ class Agent:
         system = PROMPT.format(host=self.runner.host, mode=MODES[self.mode])
         current_findings = collect(self.runner.label, self.runner.host)
         system += "\n\nCurrent findings:\n" + page(current_findings)
-        sent_finding_ids = _page_finding_ids(current_findings)
+        sent_finding_ids = _finding_ids_in_content(page(current_findings))
         for step in range(MAX_STEPS):
             if policy.configured_stop_file().exists():
                 return "STOP switch is active."
@@ -144,25 +142,12 @@ class Agent:
                 print(policy.terminal_safe(message["content"]))
             function = calls[0].get("function") or {}
             tool_name = str(function.get("name", ""))
-            before_findings = collect(self.runner.label, self.runner.host)
             result = self.call_tool(tool_name, function.get("arguments"))
-            if tool_name == "list_findings":
-                try:
-                    requested_page = max(1, int(json.loads(function.get("arguments") or "{}").get("page", 1)))
-                except (ValueError, TypeError, AttributeError):
-                    requested_page = 1
-                sent_finding_ids.update(
-                    _page_finding_ids(collect(self.runner.label, self.runner.host), requested_page)
-                )
-            elif tool_name.startswith("run_"):
-                after_findings = collect(self.runner.label, self.runner.host)
-                new_findings = {
-                    key: finding for key, finding in after_findings.items()
-                    if key not in before_findings
-                }
-                sent_finding_ids.update(_page_finding_ids(new_findings))
             if not self.llm.is_local:
                 result = redact(result, 4000)
+            # Validate only IDs present in the exact tool content the model receives.
+            # This respects both the 20-row display cap and any later redaction limit.
+            sent_finding_ids.update(_finding_ids_in_content(result))
             turn.append({"role": "tool", "tool_call_id": calls[0].get("id", ""), "content": result})
         self.turns = candidate_turns
         return "Step limit reached. Ask a follow-up to continue."
