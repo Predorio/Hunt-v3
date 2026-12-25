@@ -16,6 +16,15 @@ from routing_preferences import load_preference, RoutingPreferenceError
 MAX_STEPS = 4
 KEEP_TURNS = 3
 
+FINDING_ID_RE = re.compile(r"\bF-[0-9a-f]{6}\b", re.IGNORECASE)
+
+
+def _page_finding_ids(found, number=1):
+    """Return only IDs present on the specific findings page sent to the model."""
+    items = list(found.values())
+    start = (max(1, number) - 1) * 20
+    return {item["id"].casefold() for item in items[start:start + 20]}
+
 PROMPT = """You are HUNT AI, helping an operator with authorized security testing of {host}.
 Reason about the evidence and talk plainly. Cite finding IDs (like F-1a2b3c) for every claim about the target.
 A scanner report is not proof: say how to verify it by hand and flag likely false positives.
@@ -98,7 +107,9 @@ class Agent:
         turn = [{"role": "user", "content": question}]
         candidate_turns = (self.turns + [turn])[-KEEP_TURNS:]
         system = PROMPT.format(host=self.runner.host, mode=MODES[self.mode])
-        system += "\n\nCurrent findings:\n" + page(collect(self.runner.label, self.runner.host))
+        current_findings = collect(self.runner.label, self.runner.host)
+        system += "\n\nCurrent findings:\n" + page(current_findings)
+        sent_finding_ids = _page_finding_ids(current_findings)
         for step in range(MAX_STEPS):
             if policy.configured_stop_file().exists():
                 return "STOP switch is active."
@@ -118,11 +129,38 @@ class Agent:
                                 message["content"]) or "(empty answer)"
                 if reply.get("_hunt_truncated"):
                     answer += "\n\n[The answer may be cut off: the model reached its output-token limit.]"
+                unknown_ids = sorted({
+                    citation for citation in FINDING_ID_RE.findall(answer)
+                    if citation.casefold() not in sent_finding_ids
+                })
+                if unknown_ids:
+                    answer += (
+                        "\n\n[WARNING: Some citations do not match real findings provided "
+                        "to the model this turn (unknown IDs: " + ", ".join(unknown_ids) +
+                        "). Treat those citations with suspicion.]"
+                    )
                 return answer
             if message["content"]:
                 print(policy.terminal_safe(message["content"]))
             function = calls[0].get("function") or {}
-            result = self.call_tool(str(function.get("name", "")), function.get("arguments"))
+            tool_name = str(function.get("name", ""))
+            before_findings = collect(self.runner.label, self.runner.host)
+            result = self.call_tool(tool_name, function.get("arguments"))
+            if tool_name == "list_findings":
+                try:
+                    requested_page = max(1, int(json.loads(function.get("arguments") or "{}").get("page", 1)))
+                except (ValueError, TypeError, AttributeError):
+                    requested_page = 1
+                sent_finding_ids.update(
+                    _page_finding_ids(collect(self.runner.label, self.runner.host), requested_page)
+                )
+            elif tool_name.startswith("run_"):
+                after_findings = collect(self.runner.label, self.runner.host)
+                new_findings = {
+                    key: finding for key, finding in after_findings.items()
+                    if key not in before_findings
+                }
+                sent_finding_ids.update(_page_finding_ids(new_findings))
             if not self.llm.is_local:
                 result = redact(result, 4000)
             turn.append({"role": "tool", "tool_call_id": calls[0].get("id", ""), "content": result})
