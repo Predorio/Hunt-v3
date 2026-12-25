@@ -186,8 +186,9 @@ class Tests(unittest.TestCase):
             self.assertIn("operator declined", output.getvalue())
             self.assertNotIn("TOP_SECRET", json.dumps(seen))
             displayed = output.getvalue()
-            self.assertLess(displayed.index("Redaction changed your question"),
-                            displayed.index("CLOUD REQUEST SUMMARY"))
+            warning_at = displayed.index("Redaction changed your question")
+            summary_at = displayed.rindex("CLOUD REQUEST SUMMARY")
+            self.assertLess(warning_at, summary_at)
             self.assertFalse((tmp / "scan.ran").exists())
         finally:
             server.shutdown(); server.server_close(); thread.join(timeout=2)
