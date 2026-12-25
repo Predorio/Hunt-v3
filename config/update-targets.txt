@@ -1,8 +1,0 @@
-# One git-cloned tool directory per line. update.sh will `git pull` each,
-# and if the directory has a requirements.txt, pip-install it with
-# --upgrade afterward. Lines starting with # are comments; blank lines
-# are ignored. Uncomment/add lines for whatever you actually cloned.
-
-# ~/XSStrike
-# ~/sqlmap
-# ~/wordlists/SecLists
