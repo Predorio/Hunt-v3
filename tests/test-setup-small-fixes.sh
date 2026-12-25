@@ -93,5 +93,4 @@ CHECKOUT_MARKER="$TMP/checkout-system"
 HOME="$TMP/nikto-system" HUNT_PLATFORM=debian PREFIX="$TMP/prefix-system" SECTION="$TMP/nikto.sh" PATH="$TMP/system-bin:$TMP/bin" /bin/bash "$TMP/run-nikto.sh"
 if [[ ! -e "$CHECKOUT_MARKER" ]] && [[ ! -e "$TMP/nikto-system/.local/bin/nikto" ]]; then ok "Linux packaged Nikto is reused without a source checkout"; else bad "Linux packaged Nikto was shadowed by a source wrapper"; fi
 
-echo "Linux setup small-fixes tests: $pass passed, $fail failed" $pass passed, $fail failed"
 echo "Linux setup small-fixes tests: $pass passed, $fail failed"
