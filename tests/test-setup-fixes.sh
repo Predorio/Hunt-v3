@@ -26,7 +26,7 @@ check $([ -x "$TMP/home/whatweb" ] && echo 0 || echo 1) "rewritten WhatWeb entry
 mkdir -p "$TMP/bin" "$TMP/templates/cloud"
 cat > "$TMP/bin/nuclei" <<'NUCLEI'
 #!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$FAKE_NUCLEI_ARGS"
+printf '%s\n' "$*" >> "$FAKE_NUCLEI_ARGS"
 case " $* " in
   *" -t "*) echo '[FTL] Could not run nuclei: no templates provided for scan' >&2; exit 1 ;;
   *" -severity "*) echo '[nuclei] severity fallback succeeded'; exit 0 ;;
@@ -40,7 +40,7 @@ source "$ROOT/core/common.sh"
 source "$ROOT/core/nuclei_picker.sh"
 OUTPUT="$(PATH="$TMP/bin:$PATH" nuclei_run_with_empty_category_fallback medium "$TMP/live.txt" 15 -t "$TMP/templates/cloud" 2>&1)"
 check $([ "$?" -eq 0 ] && echo 0 || echo 1) "empty selected category triggers a successful severity fallback"
-check $(printf '%s\\n' "$OUTPUT" | grep -Fq "Nuclei category 'cloud' has no runnable templates" && echo 0 || echo 1) "fallback warning names the empty category"
+check $(printf '%s\n' "$OUTPUT" | grep -Fq "Nuclei category 'cloud' has no runnable templates" && echo 0 || echo 1) "fallback warning names the empty category"
 check $(grep -Fq -- '-t ' "$FAKE_NUCLEI_ARGS" && grep -Fq -- '-severity medium' "$FAKE_NUCLEI_ARGS" && echo 0 || echo 1) "fake nuclei sees the picked-template attempt and the default severity retry"
 
 echo

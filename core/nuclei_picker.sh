@@ -125,13 +125,13 @@ nuclei_run_with_empty_category_fallback() {
   shift 3
   local template_args=("$@") output code=0 i path
   if output="$(nuclei -l "$live_file" "${template_args[@]}" -rl "$rate" -c 10 -silent -o nuclei.txt 2>&1)"; then
-    [ -z "$output" ] || printf '%s\\n' "$output"
+    [ -z "$output" ] || printf '%s\n' "$output"
     return 0
   else
     code=$?
   fi
-  [ -z "$output" ] || printf '%s\\n' "$output"
-  if ! printf '%s\\n' "$output" | grep -Fqx '[FTL] Could not run nuclei: no templates provided for scan'; then
+  [ -z "$output" ] || printf '%s\n' "$output"
+  if ! printf '%s\n' "$output" | grep -Fqx '[FTL] Could not run nuclei: no templates provided for scan'; then
     return "$code"
   fi
 
@@ -140,7 +140,7 @@ nuclei_run_with_empty_category_fallback() {
     [ "${template_args[i]}" = "-t" ] || continue
     path="${template_args[i+1]:-}"
     [ -n "$path" ] && [ -d "$path" ] || continue
-    if ! find "$path" -type f \\( -iname '*.yaml' -o -iname '*.yml' \\) -print -quit 2>/dev/null | grep -q .; then
+    if ! find "$path" -type f \( -iname '*.yaml' -o -iname '*.yml' \) -print -quit 2>/dev/null | grep -q .; then
       empty_categories+=("$(basename "$path")")
     fi
   done
@@ -149,11 +149,11 @@ nuclei_run_with_empty_category_fallback() {
   hunt_warn "Nuclei category '${empty_categories[*]}' has no runnable templates; retrying with default -severity $severity filter."
   rm -f nuclei.txt
   if output="$(nuclei -l "$live_file" -severity "$severity" -rl "$rate" -c 10 -silent -o nuclei.txt 2>&1)"; then
-    [ -z "$output" ] || printf '%s\\n' "$output"
+    [ -z "$output" ] || printf '%s\n' "$output"
     return 0
   else
     code=$?
-    [ -z "$output" ] || printf '%s\\n' "$output"
+    [ -z "$output" ] || printf '%s\n' "$output"
     return "$code"
   fi
 }

@@ -35,7 +35,7 @@ rewrite_ruby_shebang() {
   [ -n "$ruby_bin" ] && [ -x "$ruby_bin" ] || return 1
   [ -f "$script" ] || return 1
   tmp="$(mktemp "${script}.XXXXXX")" || return 1
-  if ! { printf '#!%s\\n' "$ruby_bin"; tail -n +2 "$script"; } > "$tmp"; then
+  if ! { printf '#!%s\n' "$ruby_bin"; tail -n +2 "$script"; } > "$tmp"; then
     rm -f "$tmp"
     return 1
   fi
