@@ -37,13 +37,14 @@ auth_defaults() {
 
 load_auth_config() {
   [ -f "$CONF" ] || return 0
-  local marker key encoded value
+  local marker line key encoded value
   IFS= read -r marker < "$CONF" || marker=""
   if [ "$marker" != "# HUNT_AUTH_CONFIG_V2" ]; then
     hunt_warn "Legacy auth config was not loaded because old files were shell code. Re-enter the non-secret login settings once."
     return 0
   fi
-  while IFS='=' read -r key encoded; do
+  while IFS= read -r line; do
+    key="${line%%=*}"; encoded="${line#*=}"
     case "$key" in
       LOGIN_PAGE|LOGIN_POST|USER_FIELD|PASS_FIELD|CSRF_FIELD|TEST_URL|SUCCESS_STRING) ;;
       *) continue ;;

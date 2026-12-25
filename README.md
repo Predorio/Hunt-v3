@@ -306,7 +306,7 @@ module directly (`bash modules/recon.sh example.com acme`) is just as safe.
 20. Command injection testing (commix)
 21. SSTI testing (SSTImap)
 22. Login / authenticate target (auth.sh)
-23. HUNT AI (intelligence + approved execution)
+23. HUNT AI (findings chat + gated agent)
 0.  Exit
 ```
 
@@ -714,268 +714,51 @@ Built by Idorenyin Bassey.
 [github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/mobile-pentest-toolkit)
 
 
-## HUNT AI — intelligence, workspace awareness, and approved execution
+## HUNT AI
 
-HUNT AI is a constrained analyst and workflow assistant, not a general-purpose
-shell agent. Open it from the main menu:
+Chat over scan findings, with tools the model can request but cannot configure.
 
-    cd ~/hunt-v2
-    bash hunt.sh
-    # choose 23. HUNT AI
+    bash ai/hunt-ai.sh <label> <host> --mode findings   # no AI
+    bash ai/hunt-ai.sh <label> <host>                   # ask (no tools)
+    bash ai/hunt-ai.sh <label> <host> --mode agent      # runs tools
 
-The operator-facing AI menu groups capabilities by task rather than exposing
-internal engine version numbers:
+Or choose 23 in `hunt.sh`.
 
-| Menu group | Tasks | Behavior |
+### Local / Cloud / Hybrid routing
+
+The routing preference is stored privately at `private/ai/routing-preference.json`
+with restrictive permissions. The default is **Hybrid**.
+
+    bash ai/hunt-ai.sh routing-preference show
+    bash ai/hunt-ai.sh routing-preference hybrid
+    bash ai/hunt-ai.sh routing-preference local
+    bash ai/hunt-ai.sh routing-preference cloud
+
+- **Local** uses only the configured loopback Local provider. Every question stays Local; if Local is unavailable, HUNT stops the request.
+- **Cloud** may receive any question, regardless of topic, after best-effort redaction and a fresh exact-body `SEND` confirmation. If redaction changes the question because it contains a secret or personal value, HUNT tells you before showing the Cloud preview. Review the preview before sending.
+- **Hybrid** uses Local whenever a Local model is available. If no Local model is available, HUNT stops and tells you to run `hunt-ai.sh routing-preference cloud` to choose Cloud explicitly. It never silently falls back.
+- Topic classification never blocks Cloud. The selected preference—not the subject of the question—determines the route.
+- HUNT prints the selected provider and model before each provider request. A provider error stops that request; there is no automatic retry, provider switch or fallback.
+
+Set a Local model with `HUNT_LOCAL_MODEL` or `--local-model`. Set a Cloud model with `--model` when the provider has no default.
+
+| Provider | Key variable | Notes |
 |---|---|---|
-| Assessment | Analyse evidence; build an assessment plan; review and approve execution | Analysis is read-only; plan creation proposes actions only; execution revalidates scope and evidence, displays the exact plan, and requires typing `APPROVE` |
-| Findings and evidence | Integrity snapshot; evidence lifecycle; analyst dashboard; case dossier; remediation case reports/updates | Local evidence review and case-management workflows |
-| Workspace and readiness | Workspace discovery/inspection; readiness; analyst orchestration; advisory plan; execution preflight; workspace hub | Local-only workspace context, readiness and workflow reporting |
-| AI settings | Guided Local AI or opt-in Cloud AI setup | Local Ollama or Gemini, Groq and OpenRouter configuration with the existing consent and per-request transfer gates |
+| groq (default Cloud provider) | GROQ_API_KEY | free tier has tight limits |
+| openrouter | OPENROUTER_API_KEY | needs --model with tool support |
+| gemini | GEMINI_API_KEY | free tier may use and review your data; requires --lab |
+| local | none | literal loopback IP endpoint; model set with HUNT_LOCAL_MODEL or --local-model |
 
-The underlying versioned engines remain available to maintainers through their
-CLI commands, but their implementation numbers and release-readiness audit are
-not presented as ordinary operator tasks.
+Manage Cloud credentials in the encrypted vault using hidden input:
 
-### Workspace awareness — V8
+    bash ai/hunt-ai.sh key set groq
+    bash ai/hunt-ai.sh key status groq
+    bash ai/hunt-ai.sh key remove groq
 
-V8 discovers local workspaces so operators do not need to remember every
-workspace label.
+Cloud requests are limited to 100 per UTC month by default. Set `HUNT_CLOUD_MONTHLY_LIMIT`
+to an integer from 1 through 1000 to change the limit.
 
-Discover all local workspaces:
-
-    bash ai/hunt-ai.sh workspaces-v8
-
-Inspect one workspace:
-
-    bash ai/hunt-ai.sh workspace-v8 <workspace-label>
-
-Optionally filter URL counts to one hostname. This is a local report filter,
-not an authorization decision:
-
-    bash ai/hunt-ai.sh workspace-v8 <workspace-label> <host>
-
-V8 inventories target workspace directories, expected recon-file presence and
-line counts, parsed HTTP URL counts, query-URL counts, and hostname counts.
-Reports do not expose URL paths or query values. Local scope entries are
-displayed as configuration data, with an explicit warning that an allowlist
-is not proof of written authorization.
-
-The saved-session inventory reads only encrypted session filenames and
-allowlisted plaintext metadata fields: label, host, payload version, and
-updated-at timestamp. It never invokes age, decrypts session payloads, or
-exposes cookies, tokens, passwords, or session contents. Metadata does not
-prove that a session is still valid.
-
-V8 does not require recon to discover workspaces. A workspace without recon
-output can still be discovered; missing evidence is reported as unavailable.
-The AI submenu uses a numbered local workspace selector for its workspace-based
-operations. When an operator later asks Ollama to propose a plan, the
-deterministic controller may include minimized V8 aggregates (file counts,
-exact-host URL/query counts, file-age hints, and a host-bound-session boolean).
-It does not send workspace labels, raw URLs, URL paths, query values, session
-labels, or session secrets. A local scope check is not proof of written
-authorization. The V8 inventory/inspection commands themselves make no target
-requests, run no scanners, and do not invoke Ollama or create plans.
-
-Reports are written locally:
-
-    reports/hunt-ai-workspaces-v8.json
-    reports/hunt-ai-workspaces-v8.md
-    reports/hunt-ai-workspace-<label>-v8.json
-    reports/hunt-ai-workspace-<label>-v8.md
-
-### Intelligence engines V1–V7
-
-- **V1 — Evidence inventory:** local recon-file presence, counts, exact-host
-  URL counts, GF candidate counts, and tool readiness. Optional provider
-  commentary receives aggregate metadata only.
-- **V2 — Evidence correlation:** correlates exact-host GF candidates and URL
-  evidence, deduplicates leads, and provides triage heuristics. Leads remain
-  unvalidated; scores are not vulnerability severity.
-- **V3 — Analyst review ledger:** stable candidate IDs and append-only review
-  events: in_review, needs_more_evidence, false_positive, and
-  analyst_validated. Analyst validation is an operator attestation, not
-  independent verification.
-- **V4 — Evidence integrity snapshot:** local SHA-256 inventory of report
-  evidence files. A hash does not establish authorship or truth.
-- **V5 — Evidence lifecycle:** reconciles evidence files, review references,
-  and the prior V4 snapshot.
-- **V6 — Analyst dashboard:** combines existing V1–V5 reports, task queue,
-  timeline, and evidence lifecycle metrics. It does not refresh source reports.
-- **V7 — Case dossier:** assembles existing V1–V6 reports into a structured
-  case register, evidence register, and analyst task queue. Candidate cases
-  remain unconfirmed.
-
-Read-only command examples:
-
-    bash ai/hunt-ai.sh analyze <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh analyze-v2 <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh review-v3 <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh evidence-v4 <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh evidence-v5 <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh dashboard-v6 <workspace-label> <in-scope-host>
-    bash ai/hunt-ai.sh case-dossier-v7 <workspace-label> <in-scope-host>
-
-### Provider configuration and execution boundary
-
-Configure the OpenAI-compatible provider. For local Ollama, use
-http://127.0.0.1:11434/v1 and the model installed on your device:
-
-    bash ai/hunt-ai.sh configure
-
-Create and inspect a proposed plan:
-
-    bash ai/hunt-ai.sh plan <workspace-label> <in-scope-host> [--auth]
-
-Only after reviewing the plan, request execution:
-
-    bash ai/hunt-ai.sh execute <plan-id>
-
-The operator must type APPROVE at the confirmation prompt. The model cannot
-supply shell commands, arbitrary paths, URLs, or flags. The deterministic
-controller constructs fixed arguments and revalidates current scope, evidence,
-session binding, STOP state, and module eligibility. HUNT AI can dispatch only
-XSStrike, Dalfox, and SSTImap through their existing HUNT wrappers.
-Reconnaissance, SQLmap, and Commix remain manual menu actions.
-
-### Safety and interpretation
-
-- Written authorization and program rules are required for all active testing.
-  A local scope allowlist is a technical guardrail, not proof of permission.
-- Exact-host checks do not imply authorization for subdomains.
-- Saved sessions are sensitive bearer credentials. Never share cookies,
-  passwords, tokens, passphrases, or decrypted session contents.
-- V1–V9 read-only reports do not prove that a target is secure or vulnerable.
-  Missing data means not assessed or unavailable.
-- GF matches, triage scores, analyst notes, evidence references, and hashes
-  are not independent proof of a vulnerability.
-- Ollama provides analysis only. Deterministic code retains control of scope,
-  approvals, execution, STOP, and audit.
-- HUNT AI remains experimental. Review plans and manually validate findings.
-
-See ai/README.md for detailed command behavior, limitations, and security
-boundaries.
-
-
-### Assessment readiness — V9
-
-Run a local source-consistency and workflow-readiness review:
-
-```bash
-bash ai/hunt-ai.sh readiness-v9 <workspace-label> <in-scope-host>
-```
-
-V9 checks existing V1–V7 report presence, JSON validity, schema versions,
-and workspace/hostname bindings, then combines those results with a fresh
-aggregate-only V8 view of local recon inventory. It reports incomplete
-records separately from invalid or cross-bound source reports and suggests
-deterministic next steps. It does not regenerate prior reports, refresh recon,
-send target traffic, launch scanners, or invoke Ollama.
-
-V9 is not a security verdict or authorization decision. It always reports
-authorization as not assessed and does not permit active testing. Missing
-reports or evidence mean the local record is incomplete, not that the target
-is secure. The HUNT AI submenu exposes this workflow as option 11.
-
-## HUNT AI V10 — Analyst Workflow Orchestration
-
-V10 coordinates the existing V1-V9 local intelligence records into one
-read-only analyst workflow. Run it from the repository root:
-
-    bash ai/hunt-ai.sh orchestrate-v10 <workspace-label> <in-scope-host>
-
-It consolidates candidate review states, evidence lifecycle warnings, task
-counts, case totals, and V9 readiness. It writes JSON and Markdown reports
-under `reports/<workspace-label>/`. The HUNT AI submenu exposes V10 as option
-12. Missing source reports remain incomplete; unsafe, malformed, or
-cross-bound records block reliance. V10 does not regenerate or modify its
-upstream records.
-
-V10 makes no target requests, launches no scanners, invokes no AI provider,
-creates no execution plans, and makes no authorization decision. All
-vulnerability leads remain unconfirmed, and active testing still requires
-written authorization and HUNT's existing deterministic safety gates.
-
-
-## HUNT AI V11 — Advisory Assessment Planning
-
-Run after generating the V10 analyst workflow report:
-
-    bash ai/hunt-ai.sh assessment-plan-v11 <workspace-label> <in-scope-host>
-
-V11 converts V10 workflow states into a prioritized, non-executable analyst
-work plan. It can queue manual candidate review, evidence collection, peer
-review, evidence reconciliation, outstanding dashboard work, and a final
-manual assessment checkpoint. It reads only the V10 JSON report, validates
-its schema and workspace/hostname binding, and writes JSON and Markdown
-outputs under reports/<workspace-label>/. Missing, unsafe, malformed, or
-cross-bound V10 data blocks planning.
-
-V11 is advisory only: it does not invoke Ollama, make target requests, launch
-scanners, create executable plans, or modify V1-V10 records. Authorization
-remains not assessed, candidate leads remain unconfirmed, and written
-authorization plus HUNT's deterministic safety and approval gates remain
-mandatory. The HUNT AI submenu exposes V11 as option 13.
-
-
-## HUNT AI V12 — Execution Preflight and Approval Packet
-
-Generate the V10 workflow and V11 advisory plan, then run:
-
-    bash ai/hunt-ai.sh execution-preflight-v12 <workspace-label> <in-scope-host>
-
-V12 validates the V11 report, rechecks the local scope allowlist and STOP
-state, and inventories locally eligible allowlisted action pairs. It writes
-JSON and Markdown reports under `reports/<workspace-label>/`. The HUNT AI
-submenu exposes this workflow as option 14.
-
-V12 does not create a provider plan, approve an action, or execute a scanner.
-It reports written authorization as not assessed and requires the operator
-to independently verify authorization and program rules. Local tool/evidence
-availability is not permission to test. If testing is appropriate, use the
-existing provider-backed plan workflow, review the exact plan, and approve
-only through the existing explicit `APPROVE` gate. All deterministic scope,
-STOP, session, exact-host URL, module allowlist, and single-use execution
-checks remain in force.
-
-## HUNT AI — intelligence, analyst workflow and controlled execution
-
-The main menu's **23. HUNT AI** entry opens the HUNT AI submenu. HUNT AI
-supports local Ollama and opt-in cloud inference through Gemini, Groq and
-OpenRouter. Use the operator menu's **4. AI settings** group to choose Local AI or Cloud AI and follow
-the guided provider setup. Cloud consent is explicit and provider/model-bound;
-every cloud request still requires a minimized evidence preview and exact
-`SEND` confirmation. Hybrid per-task routing is a planned extension, not an
-automatic fallback.
-
-Deterministic local code controls scope checks, STOP handling, session
-binding, permitted modules, fixed arguments, audit records and the explicit
-operator approval gate. HUNT AI is not a general-purpose shell agent.
-
-The local intelligence and workflow engines provide:
-
-- **V1–V7:** evidence analysis, candidate correlation/review, evidence
-  integrity and lifecycle, analyst dashboard, and case dossier.
-- **V8–V10:** workspace discovery/context, assessment readiness, and analyst
-  workflow orchestration.
-- **V11–V12:** advisory assessment planning and a non-executable execution
-  preflight/approval packet.
-- **V13–V14:** operator-maintained case/remediation lifecycle and integrated
-  workspace workflow hub.
-- **V15:** static architecture and release-readiness audit.
-
-Read-only and advisory engines do not authorize testing. V12 is not an
-approval mechanism. V15's static checks are not a security certification.
-Written authorization must be independently verified by the operator;
-the local scope allowlist is not proof of permission. Candidate leads are
-not confirmed vulnerabilities. Active actions remain constrained by the
-existing explicit approval and deterministic safety gates.
-
-For commands, output locations, limitations and the full V1–V15 workflow,
-see [HUNT AI documentation](ai/README.md). For V15's release gates and
-interpretation, see [Release Readiness V15](docs/RELEASE_READINESS_V15.md).
-
-## AI deployment, hardware and provider policy
-
-HUNT V2 is experimental. Local inference is not a requirement for the deterministic toolkit workflows; operators can select local Ollama or opt-in cloud inference for constrained devices. Hybrid per-task routing and additional providers remain staged work. See [AI hardware, deployment modes and provider policy](docs/AI_PROVIDERS_AND_HARDWARE.md) for indicative hardware profiles, current implementation limits, provider notes, privacy requirements, and integration test gates. Hardware figures are planning estimates, not validated minimum specifications.
+- Every tool run, including discovery and fingerprinting, requires a fresh, single-use `APPROVE`. Declining approval prevents that run. sqlmap, commix, brute and crack are not available to the agent.
+- Before each cloud request, HUNT AI displays the exact JSON request body and requires a fresh `SEND`. Declining sends nothing and does not queue the payload. Local inference needs no `SEND` and ignores environment HTTP proxies; its endpoint must be a literal loopback IP. Redaction is best-effort.
+- The agent runs unauthenticated scans only.
+- Model names and endpoints are in `ai/providers.json`.

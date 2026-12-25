@@ -87,7 +87,9 @@ EOF
 cat > "$FAKEBIN/nuclei" << 'EOF'
 #!/bin/bash
 OF=""; while [ $# -gt 0 ]; do [ "$1" = "-o" ] && OF="$2"; shift; done
-: > "$OF"; echo "[nuclei ran]" >&2; exit 0
+: > "$OF"; echo "[nuclei ran]" >&2
+[ "${FAKE_NUCLEI_FAIL:-0}" = "1" ] && exit 9
+exit 0
 EOF
 cat > "$FAKEBIN/anew" << 'EOF'
 #!/bin/bash
@@ -148,6 +150,15 @@ PATH="$FAKEBIN:$PATH" bash "$ROOT/modules/recon.sh" fakecorp.test "$LABEL" >"$OU
 check $([ "$CODE" -eq 0 ] && echo 0 || echo 1) "normal run: exits 0"
 LIVECOUNT=$([ -f "$ROOT/targets/$LABEL/recon/live_this_run.txt" ] && wc -l < "$ROOT/targets/$LABEL/recon/live_this_run.txt" || echo 0)
 check $([ "$LIVECOUNT" -eq 3 ] && echo 0 || echo 1) "normal run: live_this_run.txt has the 3 expected hosts (got $LIVECOUNT)"
+
+# Nuclei failure remains a visible independent stage while recon exits 0.
+rm -rf "$ROOT/targets/$LABEL" "$ROOT/runs/$LABEL"
+CODE=0
+FAKE_NUCLEI_FAIL=1 PATH="$FAKEBIN:$PATH" bash "$ROOT/modules/recon.sh" fakecorp.test "$LABEL" >"$OUT_NORMAL" 2>&1 || CODE=$?
+NUCLEI_STATUS="$(find "$ROOT/runs/$LABEL" -path '*/nuclei/.status' -type f -exec cat {} \; | tail -n1)"
+check $([ "$CODE" -eq 0 ] && echo 0 || echo 1) "nuclei failure: recon still exits 0"
+check $([ "$NUCLEI_STATUS" = "FAILED (exit 9)" ] && echo 0 || echo 1) "nuclei failure: separate stage status is recorded (got: $NUCLEI_STATUS)"
+check $(grep -q "Nuclei stage FAILED (exit 9)" "$OUT_NORMAL" && echo 0 || echo 1) "nuclei failure: operator is told the stage failed"
 check $(! grep -q "outside.invalid" "$ROOT/targets/$LABEL/recon/resolved.txt" "$ROOT/targets/$LABEL/recon/live_this_run.txt" 2>/dev/null && echo 0 || echo 1) "normal run: out-of-scope discovered host is filtered before DNS/HTTP probes"
 check $(! grep -q "outside.invalid" "$FAKE_DNSX_INPUT_CAPTURE" && echo 0 || echo 1) "normal run: DNS resolver never receives out-of-scope discovered host"
 check $(! grep -q "outside.invalid" "$ROOT/targets/$LABEL/recon/urls.txt" "$ROOT/targets/$LABEL/recon/gf_xss.txt" 2>/dev/null && echo 0 || echo 1) "normal run: archived and cumulative GF URLs are filtered to current scope"
