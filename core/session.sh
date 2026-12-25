@@ -31,14 +31,27 @@ _hunt_session_validate_label() {
 # variable and in age's own memory during encryption; it is unset
 # immediately after.
 session_set() {
-  local label="$1" host="${2:-}" secret
+  local label="$1" host="${2:-}" secret generated=0
   _hunt_session_validate_label "$label"
   echo "Enter the secret to store for session '$label'."
   echo "Input is hidden and is never passed as a command-line argument."
   read -r -s -p "Secret: " secret
   echo
-  [ -n "$secret" ] || hunt_fatal "Refusing to store an empty secret."
-  printf '%s\n' "$secret" | session_set_from_stdin "$label" "$host"
+  if [ -z "$secret" ]; then
+    secret="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" \
+      || hunt_fatal "Could not generate a secure random secret."
+    [ -n "$secret" ] || hunt_fatal "Secure random secret generation returned an empty value."
+    generated=1
+  fi
+  if printf '%s\n' "$secret" | session_set_from_stdin "$label" "$host"; then
+    if [ "$generated" -eq 1 ]; then
+      echo
+      printf 'Generated secret (copy it now; it will not be shown again):\n%s\n' "$secret"
+    fi
+  else
+    unset secret
+    return 1
+  fi
   unset secret
 }
 
