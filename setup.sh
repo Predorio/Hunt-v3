@@ -87,19 +87,38 @@ pkg update -y || { warn "Termux package index update failed."; FAILED+=("pkg upd
 pkg upgrade -y -o Dpkg::Options::="--force-confnew" || { warn "Termux package upgrade failed."; FAILED+=("pkg upgrade"); }
 
 log "Base packages"
-# hydra/john/hashcat are NOT in this list -- Termux dropped them from its
-# repos years ago, and mixing an unknown package name into one `pkg
-# install` call makes apt abort the WHOLE transaction, installing NONE of
-# the listed packages, not just skip the bad one. hydra/john are built
-# from source further down instead; hashcat is skipped (see note there).
-# openssl-tool (not plain "openssl") is what actually provides the
-# `openssl` CLI binary this script's own dependency check looks for below.
+install_base_packages() {
+  # hydra/john/hashcat are NOT in this list -- Termux dropped them from its
+  # repos years ago, and mixing an unknown package name into one `pkg
+  # install` call makes apt abort the WHOLE transaction, installing NONE of
+  # the listed packages, not just skip the bad one. hydra/john are built
+  # from source further down instead; hashcat is skipped (see note there).
+  # openssl-tool (not plain "openssl") is what actually provides the
+  # `openssl` CLI binary this script's own dependency check looks for below.
+  if [ "$HUNT_PLATFORM" = termux ]; then
 pkg install -y git curl wget golang python nodejs rust clang make \
   tmux neovim nmap jq openssh termux-api proot-distro unzip zip \
   dnsutils whois openssl-tool libffi libxml2 libxslt which net-tools \
   android-tools autoconf automake libtool pkg-config libssh perl \
   age fzf ruby sslscan \
   || FAILED+=("base packages")
+  else
+    source "$ROOT/core/packages.sh"
+    local capability
+    local -a base_capabilities=(
+      git curl wget go python nodejs rust build-tools tmux neovim nmap jq
+      openssh-client dns-tools whois openssl ffi-xml-dev net-tools
+      android-tools autotools perl age fzf ruby sslscan certs-archives
+    )
+    for capability in "${base_capabilities[@]}"; do
+      hunt_install_capability "$capability" || {
+        warn "Base package capability failed: $capability"
+        FAILED+=("base package: $capability")
+      }
+    done
+  fi
+}
+install_base_packages
 # ruby: needed by whatweb (modules/fingerprint.sh). sslscan: Termux
 # genuinely packages this one -- confirmed against its own build.sh --
 # unlike testssl.sh/nikto/whatweb below, which aren't packaged anywhere.
