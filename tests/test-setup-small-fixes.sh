@@ -37,7 +37,7 @@ if [[ ! -s "$CALLS" ]] && grep -q 'Unsupported platform (unknown)' "$WARNINGS"; 
 
 extract 'log "whatweb (modules/fingerprint.sh)"' 'log "nikto (modules/fingerprint.sh)"' "$TMP/whatweb.sh"
 mkdir -p "$TMP/bin"
-for utility in mkdir chmod grep; do ln -s "$(command -v "$utility")" "$TMP/bin/$utility"; done
+for utility in mkdir chmod grep cat rm; do ln -s "$(command -v "$utility")" "$TMP/bin/$utility"; done
 cat > "$TMP/run-whatweb.sh" <<'RUN'
 log() { :; }; warn() { :; }
 checkout_tool() { mkdir -p "$HOME/WhatWeb"; printf '#!/usr/bin/env ruby\nputs "whatweb"\n' > "$HOME/WhatWeb/whatweb"; }
