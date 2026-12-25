@@ -4,7 +4,7 @@ import json
 import re
 from urllib.parse import parse_qsl, urlsplit
 
-from policy import ROOT, normalize_hostname
+from policy import ROOT, normalize_hostname, scope_check
 
 MAX_BYTES = 5 * 1024 * 1024
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "candidate": 5}
@@ -55,10 +55,21 @@ def load_json(path):
         return None
 
 
-def on_host(value, host):
+def on_host(value, host, allow_subdomains=False):
     try:
         found = urlsplit(value if "://" in value else "//" + value).hostname
-        return bool(found) and normalize_hostname(found) == host
+        if not found:
+            return False
+        found = normalize_hostname(found)
+        if found == host:
+            return True
+        if allow_subdomains and found.endswith("." + host):
+            try:
+                scope_check(found)
+                return True
+            except SystemExit:
+                return False
+        return False
     except (ValueError, UnicodeError):
         return False
 
@@ -66,8 +77,8 @@ def on_host(value, host):
 def collect(label, host):
     out = {}
 
-    def add(tool, severity, location, detail):
-        if not on_host(location, host):
+    def add(tool, severity, location, detail, allow_subdomains=False):
+        if not on_host(location, host, allow_subdomains=allow_subdomains):
             return
         location = safe_url(location) if "://" in location else location
         detail = redact(detail)
@@ -144,6 +155,39 @@ def collect(label, host):
         for item in components:
             for vuln in (item or {}).get("vulnerabilities", []):
                 add("wpscan", "medium", url, "Version-based match: " + str(vuln.get("title")))
+
+    # Recon inventory is context, not a vulnerability claim.
+    for path in files(f"{target}/recon/subs.txt"):
+        for raw in lines(path)[:1000]:
+            value = raw.strip()
+            if value and "://" not in value and not any(ch.isspace() for ch in value):
+                add("subdomain", "candidate", value, "In-scope subdomain discovered.", allow_subdomains=True)
+
+    for path in files(f"{target}/recon/live.txt"):
+        for raw in lines(path)[:1000]:
+            value = raw.strip()
+            if value:
+                add("httpx", "info", value, "Live HTTP endpoint verified in live.txt.", allow_subdomains=True)
+
+    for path in files(f"{target}/recon/httpx_full.txt"):
+        for raw in lines(path)[:1000]:
+            line = raw.strip()
+            match = URL.match(line)
+            if not match:
+                continue
+            fields = re.findall(r"\[([^\]]*)\]", line[match.end():])
+            status = next((x.strip() for x in fields if re.fullmatch(r"\d{3}", x.strip())), "")
+            title = tech = ""
+            if status:
+                pos = next(i for i, x in enumerate(fields) if x.strip() == status)
+                title = fields[pos + 1].strip() if pos + 1 < len(fields) else ""
+                tech = ", ".join(x.strip() for x in fields[pos + 2:] if x.strip())
+            detail = "; ".join(x for x in (
+                f"HTTP status {status}" if status else "",
+                f"title: {title}" if title else "",
+                f"technology: {tech}" if tech else "",
+            ) if x) or "HTTP response recorded by httpx."
+            add("httpx", "info", match.group(0), detail, allow_subdomains=True)
 
     for path in files(f"{target}/recon/gf_*.txt"):
         for line in lines(path)[:200]:

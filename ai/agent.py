@@ -40,6 +40,11 @@ def tool_specs(mode):
     return specs
 
 
+def is_exit_command(value):
+    """Recognize local quit commands before any provider request."""
+    return isinstance(value, str) and value.strip().casefold() in {"/quit", "/exit", "exit"}
+
+
 def page(found, number=1):
     items = list(found.values())
     if not items:
@@ -109,8 +114,11 @@ class Agent:
             turn.append(message)
             if not calls:
                 self.turns = candidate_turns
-                return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ",
-                                     message["content"]) or "(empty answer)"
+                answer = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ",
+                                message["content"]) or "(empty answer)"
+                if reply.get("_hunt_truncated"):
+                    answer += "\n\n[The answer may be cut off: the model reached its output-token limit.]"
+                return answer
             if message["content"]:
                 print(policy.terminal_safe(message["content"]))
             function = calls[0].get("function") or {}
@@ -169,14 +177,14 @@ def main(argv=None):
     agent = Agent(None, Runner(args.label, host), args.mode, args.preview)
     audit("session", preference=preference, host=host, mode=args.mode)
     print(f"HUNT AI {args.mode} mode. Routing preference: {preference.upper()}.")
-    print("Type 'exit' to quit, 'findings' to list findings.")
+    print("Type '/quit' or '/exit' to quit, 'findings' to list findings.")
     if not local_available:
         print("Local model is not configured. Set HUNT_LOCAL_MODEL or pass --local-model; no Cloud fallback will occur.")
 
     while True:
         try:
             question = input("\nyou> ").strip()
-            if question == "exit": break
+            if is_exit_command(question): break
             if question == "findings":
                 print(page(collect(args.label, host)))
                 continue

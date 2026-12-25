@@ -78,6 +78,22 @@ class Runner:
     def __init__(self, label, host, ask=input):
         self.label, self.host, self.ask = label, host, ask
 
+    @staticmethod
+    def _stage_failure_detail(stage_dir):
+        for log_path in (stage_dir / "stage.log", stage_dir / "module.log",
+                         stage_dir / "stdout.log", stage_dir.parent / "stdout.log"):
+            try:
+                if not log_path.is_file() or log_path.is_symlink():
+                    continue
+                from findings import redact
+                for line in reversed(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]):
+                    safe = redact(line.strip(), 180)
+                    if safe and not safe.startswith("==="):
+                        return safe
+            except OSError:
+                continue
+        return "No safe diagnostic was recorded; inspect the HUNT run log."
+
     def run(self, name):
         if name not in MODULES:
             return "Refused: that tool is not available to the agent."
@@ -132,6 +148,34 @@ class Runner:
             command = [policy.trusted_bash_path(), str(ROOT / "modules" / f"{name}.sh"), *args]
             env = {**policy.module_environment(), "HUNT_ROOT": str(ROOT),
                    "HUNT_STOP_FILE": str(policy.configured_stop_file())}
+            runs_root = ROOT / "runs" / self.label
+            before = {p.name for p in runs_root.iterdir() if p.is_dir()} if runs_root.is_dir() else set()
             started = time.time()
             code = policy.run_with_stop(command, env)
-            return f"{name} exited with status {code} after {int(time.time() - started)}s."
+            new_runs = sorted(
+                (p for p in runs_root.iterdir() if p.is_dir() and p.name not in before),
+                key=lambda p: p.stat().st_mtime,
+            ) if runs_root.is_dir() else []
+            failures = []
+            for run_dir in new_runs:
+                try:
+                    stage_dirs = sorted(p for p in run_dir.iterdir() if p.is_dir())
+                except OSError:
+                    continue
+                for stage_dir in stage_dirs:
+                    try:
+                        status = (stage_dir / ".status").read_text(encoding="utf-8").strip()
+                    except OSError:
+                        continue
+                    if status.startswith("FAILED"):
+                        failures.append(f"{stage_dir.name} stage failed ({status}). "
+                                        f"Reason: {self._stage_failure_detail(stage_dir)}")
+            elapsed = int(time.time() - started)
+            if code:
+                reason = failures[0] if failures else (
+                    f"Module exited with status {code}; no safe diagnostic was recorded."
+                )
+                return f"{name} failed with status {code} after {elapsed}s. Reason: {reason}"
+            if failures:
+                return f"{name} exited with status 0 after {elapsed}s, but " + "; ".join(failures[:3])
+            return f"{name} exited with status 0 after {elapsed}s."

@@ -102,12 +102,46 @@ def policy_stop_active():
     return configured_stop_file().exists()
 
 
-def confirm_cloud_send(payload):
-    print("\n--- EXACT CLOUD REQUEST BODY ---")
-    print(payload)
-    print("--- END CLOUD REQUEST BODY ---")
-    print("The API key, if configured, is sent separately in the Authorization header.")
-    return input("Type SEND to transmit this request: ").strip()
+def cloud_request_summary(payload):
+    """Return a concise redacted summary; the exact serialized body remains available."""
+    try:
+        body = json.loads(payload)
+    except (TypeError, ValueError):
+        return "Request body could not be summarized safely."
+    messages = body.get("messages", []) if isinstance(body, dict) else []
+    messages = messages if isinstance(messages, list) else []
+    rows = [f"Model: {body.get('model', '[unknown]')}",
+            f"Messages: {len(messages)}",
+            f"Tools: {len(body.get('tools', [])) if isinstance(body.get('tools', []), list) else 0}"]
+    from findings import redact
+    for item in messages[:5]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role", "message"))[:20]
+        content = item.get("content")
+        if isinstance(content, str) and content:
+            rows.append(f"{role}: {redact(content, 110).replace(chr(10), ' ')}")
+        elif item.get("tool_calls"):
+            rows.append(f"{role}: {len(item['tool_calls'])} tool call(s)")
+    if len(messages) > 5:
+        rows.append(f"... {len(messages) - 5} more message(s)")
+    return "\n".join(rows)
+
+
+def confirm_cloud_send(payload, input_fn=None, output_fn=None):
+    input_fn = input if input_fn is None else input_fn
+    output_fn = print if output_fn is None else output_fn
+    output_fn("\n--- CLOUD REQUEST SUMMARY (REDACTED) ---")
+    output_fn(cloud_request_summary(payload))
+    output_fn("--- END SUMMARY ---")
+    output_fn("The API key, if configured, is sent separately in the Authorization header.")
+    choice = input_fn("Type SEND to transmit, or v to view the exact full body: ").strip()
+    if choice.casefold() == "v":
+        output_fn("\n--- EXACT CLOUD REQUEST BODY ---")
+        output_fn(payload)
+        output_fn("--- END CLOUD REQUEST BODY ---")
+        choice = input_fn("Type SEND to transmit this exact request: ").strip()
+    return choice
 
 
 class LLM:
@@ -170,9 +204,14 @@ class LLM:
             handlers = [urllib.request.ProxyHandler({})] if self.is_local else []
             with urllib.request.build_opener(*handlers, NoRedirect()).open(request, timeout=120) as response:
                 data = json.loads(response.read(1024 * 1024))
-            message = data["choices"][0]["message"]
+            choice = data["choices"][0]
+            message = choice["message"]
             if not isinstance(message, dict):
                 raise ValueError
+            message = dict(message)
+            message["_hunt_truncated"] = str(choice.get("finish_reason", "")).lower() in {
+                "length", "max_tokens", "token_limit"
+            }
             return message
         except urllib.error.HTTPError as exc:
             hints = {401: "check your API key", 429: "quota or rate limit reached; wait, or check your console",

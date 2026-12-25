@@ -230,6 +230,7 @@ run_step() {
   # FAILED_STEP instead, and this always returns 0 itself).
   local code=0
   "$@" >> "$STDOUT_LOG" 2>&1 || code=$?
+  LAST_STEP_CODE="$code"
   if [ "$code" -ne 0 ]; then
     hunt_err "$desc failed (exit $code) -- see $STDOUT_LOG"
     EXIT_CODE="$code"
@@ -249,6 +250,7 @@ run_piped_step() {
   echo "=== $desc ===" >> "$STDOUT_LOG"
   local code=0
   eval "$* >> \"\$STDOUT_LOG\" 2>&1" || code="${PIPESTATUS[0]}"
+  LAST_STEP_CODE="$code"
   if [ "$code" -ne 0 ]; then
     hunt_err "$desc: the tool itself exited $code (anew may still show 0) -- see $STDOUT_LOG"
     EXIT_CODE="$code"
@@ -404,6 +406,8 @@ PYEOF
   # fixed severity filter below. Never required -- no fzf, no tty, no
   # templates dir, ESC, or an empty pick all fall straight back to the
   # exact -severity behavior this module always had.
+  NUCLEI_STAGE_DIR="$(runner_stage_dir "$RUN_DIR" nuclei)"
+  runner_mark_start "$NUCLEI_STAGE_DIR"
   NUCLEI_TEMPLATE_ARGS=()
   nuclei_template_picker || true
   if [ "${#NUCLEI_TEMPLATE_ARGS[@]}" -gt 0 ]; then
@@ -412,6 +416,12 @@ PYEOF
   else
     run_step "Nuclei ($SEV)" 0 -- \
       nuclei -l live_this_run.txt -severity "$SEV" -rl "$NRL" -c 10 -silent -o nuclei.txt
+  fi
+  NUCLEI_EXIT_CODE="${LAST_STEP_CODE:-0}"
+  runner_mark_done "$NUCLEI_STAGE_DIR" "$NUCLEI_EXIT_CODE"
+  if [ "$NUCLEI_EXIT_CODE" -ne 0 ]; then
+    printf 'Nuclei scanner exited with status %s; see recon/stdout.log for diagnostics.\n' "$NUCLEI_EXIT_CODE" > "$NUCLEI_STAGE_DIR/stage.log"
+    hunt_err "Nuclei stage FAILED (exit $NUCLEI_EXIT_CODE). Recon will still report its other successful stages."
   fi
 fi
 
