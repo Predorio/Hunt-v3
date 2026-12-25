@@ -256,18 +256,62 @@ stop_menu() {
 }
 
 
+manage_ai_keys_menu() {
+  local provider action
+  read -r -p "Provider (groq/openrouter/gemini/local): " provider
+  case "$provider" in
+    groq|openrouter|gemini) ;;
+    local)
+      echo "Local provider does not require an API key."
+      return 0
+      ;;
+    *)
+      echo "Invalid provider."
+      return 0
+      ;;
+  esac
+  read -r -p "Action (set/remove/status): " action
+  case "$action" in
+    set|remove|status) ;;
+    *)
+      echo "Invalid action."
+      return 0
+      ;;
+  esac
+  bash "$ROOT/ai/hunt-ai.sh" key "$action" "$provider" || echo "API key operation did not complete successfully."
+}
+
+set_ai_routing_menu() {
+  local preference
+  bash "$ROOT/ai/hunt-ai.sh" routing-preference show || echo "Could not read the current routing preference."
+  read -r -p "New routing preference (local/cloud/hybrid; blank to keep current): " preference
+  [ -n "$preference" ] || return 0
+  case "$preference" in
+    local|cloud|hybrid) ;;
+    *)
+      echo "Invalid routing preference."
+      return 0
+      ;;
+  esac
+  bash "$ROOT/ai/hunt-ai.sh" routing-preference "$preference" || echo "Could not update the routing preference."
+}
+
 ai_menu() {
   local label host choice mode provider model extra=()
   echo "HUNT AI"
   echo "1) Show findings (no AI)"
   echo "2) Ask about findings (no tools)"
   echo "3) Agent (runs tools within your limits)"
+  echo "4) Manage API keys"
+  echo "5) Set routing preference"
   echo "0) Return"
   read -r -p "Choice: " choice
   case "$choice" in
     1) mode=findings ;;
     2) mode=ask ;;
     3) mode=agent ;;
+    4) manage_ai_keys_menu; return $? ;;
+    5) set_ai_routing_menu; return $? ;;
     *) return 0 ;;
   esac
   read -r -p "Workspace label: " label
