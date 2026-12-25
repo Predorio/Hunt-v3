@@ -103,7 +103,9 @@ pkg install -y git curl wget golang python nodejs rust clang make \
   age fzf ruby sslscan \
   || FAILED+=("base packages")
   else
-    source "$ROOT/core/packages.sh"
+    if ! declare -F hunt_install_capability >/dev/null 2>&1; then
+      source "$ROOT/core/packages.sh"
+    fi
     local capability
     local -a base_capabilities=(
       git curl wget go python nodejs rust build-tools tmux neovim nmap jq
