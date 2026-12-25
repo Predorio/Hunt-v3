@@ -32,6 +32,25 @@ class FakeLLM:
         return {"role": "assistant", "content": self.answer}
 
 
+class ToolRunLLM(FakeLLM):
+    def chat(self, messages, tool_specs):
+        if not any(message.get("role") == "tool" for message in messages):
+            return {"role": "assistant", "content": "Running the scanner.",
+                    "tool_calls": [{"id": "run-1", "function": {
+                        "name": "run_dalfox", "arguments": "{}"}}]}
+        return {"role": "assistant", "content": self.answer}
+
+
+class FindingWriterRunner(tools.Runner):
+    def __init__(self, label, host, output, content):
+        super().__init__(label, host)
+        self.output, self.content = output, content
+
+    def run(self, name):
+        self.output.write_text(self.content)
+        return "Scanner completed."
+
+
 class CitationTests(unittest.TestCase):
     def setUp(self):
         for child in tmp.iterdir():
@@ -60,6 +79,28 @@ class CitationTests(unittest.TestCase):
         answer = bot.ask("Summarize the findings.")
         self.assertIn(real_id, answer)
         self.assertNotIn("WARNING", answer)
+
+    def test_tool_run_citations_outside_top_20_are_not_marked_as_seen(self):
+        output = tmp / "runs/t/r1/dalfox/output/dalfox_results.txt"
+        rows = [
+            f"[POC][R][GET] https://{HOST}/search/item-{i}?q=%3Cscript%3E"
+            for i in range(28)
+        ]
+        content = "\\n".join(rows) + "\\n"
+        output.write_text(content)
+        all_ids = list(findings.collect("t", HOST))
+        self.assertEqual(len(all_ids), 28)
+        hidden_id = all_ids[27]
+        output.write_text("")
+
+        runner = FindingWriterRunner("t", HOST, output, content)
+        bot = agent.Agent(ToolRunLLM(f"The scanner found {hidden_id}."), runner, "agent")
+        answer = bot.ask("Run the scanner and summarize the results.")
+
+        self.assertIn(hidden_id, answer)
+        self.assertIn("WARNING", answer)
+        self.assertIn(hidden_id, answer.split("WARNING", 1)[1])
+        self.assertIn("Treat those citations with suspicion", answer)
 
     def test_llm_requests_3000_output_tokens(self):
         seen = []
