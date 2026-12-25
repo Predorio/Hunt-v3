@@ -20,6 +20,7 @@ source "$TMP/menu-functions.sh"
 
 bash() {
   printf '%s\n' "$*" >> "$CALL_LOG"
+  [[ "$*" != *" key status "* ]] || return 1
 }
 
 fail() {
@@ -43,6 +44,7 @@ run_menu '4\ngroq\nstatus\n'
 grep -Fq '4) Manage API keys' "$OUTPUT" || fail "API key option missing from menu"
 grep -Fq '5) Set routing preference' "$OUTPUT" || fail "routing option missing from menu"
 assert_calls "$ROOT/ai/hunt-ai.sh key status groq"
+grep -Fq 'API key operation did not complete successfully.' "$OUTPUT" || fail "unsaved-key status failure was not handled"
 
 # All existing cloud-key actions are delegated to the existing CLI command.
 run_menu '4\ngemini\nset\n'
