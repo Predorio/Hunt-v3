@@ -62,6 +62,71 @@ class Tests(unittest.TestCase):
         self.assertNotIn("s3cr3t", findings.redact("Cookie: sid=s3cr3t"))
         self.assertNotIn("s3cr3t", findings.redact("password=s3cr3t"))
 
+    def test_recon_inventory_reads_live_httpx_metadata_and_scoped_subdomains(self):
+        write("config/scope.txt", HOST + "\n*." + HOST + "\n")
+        write("targets/t/recon/live.txt",
+              f"https://api.{HOST}/health?token=TOP_SECRET\nhttps://evil.test/\n")
+        write("targets/t/recon/httpx_full.txt",
+              f"https://api.{HOST} [200] [Welcome Portal] [nginx, PHP]\n"
+              "https://evil.test [403] [Outside] [Apache]\n")
+        write("targets/t/recon/subs.txt", f"api.{HOST}\nmail.{HOST}\nevil.test\n")
+        encoded = json.dumps(findings.collect("t", HOST))
+        for expected in ("Welcome Portal", "HTTP status 200", "nginx", "PHP", "mail." + HOST):
+            self.assertIn(expected, encoded)
+        self.assertNotIn("evil.test", encoded)
+        self.assertNotIn("TOP_SECRET", encoded)
+
+    def test_exit_commands_are_local_and_case_insensitive(self):
+        for command in ("/quit", "/exit", "/QUIT", "/EXIT", "exit"):
+            self.assertTrue(agent.is_exit_command(command))
+        for command in ("quit", "exit now", "please exit"):
+            self.assertFalse(agent.is_exit_command(command))
+
+    def test_tool_failure_reason_is_redacted_for_model(self):
+        script = (
+            '#!/bin/bash\n'
+            'mkdir -p "$HUNT_ROOT/runs/t/tool-failure/fingerprint"\n'
+            'printf "FAILED (exit 7)\\n" > "$HUNT_ROOT/runs/t/tool-failure/fingerprint/.status"\n'
+            'printf "authentication failed: password=DO_NOT_LEAK https://app.example.com/login?token=HIDDEN\\n" '
+            '> "$HUNT_ROOT/runs/t/tool-failure/fingerprint/stage.log"\n'
+            'exit 7\n'
+        )
+        write("modules/fingerprint.sh", script)
+        bot = agent.Agent(None, tools.Runner("t", HOST, ask=lambda _: "APPROVE"), "agent")
+        result = bot.call_tool("run_fingerprint", "{}")
+        self.assertIn("failed with status 7", result)
+        self.assertIn("authentication failed", result)
+        self.assertNotIn("DO_NOT_LEAK", result)
+        self.assertNotIn("HIDDEN", result)
+
+    def test_agent_explains_output_token_limit(self):
+        class LimitedLLM:
+            is_local = True
+            def chat(self, messages, tools):
+                return {"role": "assistant", "content": "partial answer", "_hunt_truncated": True}
+        bot = agent.Agent(LimitedLLM(), tools.Runner("t", HOST), "ask")
+        answer = bot.ask("Explain this result")
+        self.assertIn("cut off", answer)
+        self.assertIn("output-token limit", answer)
+
+    def test_cloud_send_summary_and_v_full_body_option(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        import io
+        payload = json.dumps({"model": "test-model", "messages": [
+            {"role": "user", "content": "Review password=HIDDEN_SECRET in evidence"}
+        ], "tools": []})
+        output = io.StringIO()
+        with patch("builtins.input", side_effect=["v", "SEND"]):
+            with redirect_stdout(output):
+                result = llm.confirm_cloud_send(payload)
+        shown = output.getvalue()
+        self.assertEqual(result, "SEND")
+        self.assertIn("CLOUD REQUEST SUMMARY", shown)
+        self.assertIn("password=[redacted]", shown)
+        self.assertIn("--- EXACT CLOUD REQUEST BODY ---", shown)
+        self.assertIn(payload, shown)
+
     def test_every_tool_run_requires_fresh_approval(self):
         answers = iter(["APPROVE", "no"])
         prompts = []
@@ -549,6 +614,30 @@ class Tests(unittest.TestCase):
                 client.chat([{"role": "user", "content": "two"}], [])
             self.assertEqual(output.getvalue().count("Selected provider for this request: local (test-model)."), 2)
             self.assertEqual(len(seen), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            llm.PROVIDERS["local"]["base_url"] = old_url
+
+    def test_llm_exposes_output_token_limit_signal(self):
+        class LimitedHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.dumps({"choices": [{
+                    "message": {"role": "assistant", "content": "partial"},
+                    "finish_reason": "length",
+                }]}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), LimitedHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        old_url = llm.PROVIDERS["local"]["base_url"]
+        llm.PROVIDERS["local"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+        try:
+            reply = llm.LLM("local", "m", "").chat([{"role": "user", "content": "test"}], [])
+            self.assertTrue(reply["_hunt_truncated"])
         finally:
             server.shutdown()
             server.server_close()
