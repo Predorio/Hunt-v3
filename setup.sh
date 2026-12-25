@@ -83,8 +83,33 @@ checkout_tool() {
 }
 
 log "Updating Termux"
-pkg update -y || { warn "Termux package index update failed."; FAILED+=("pkg update"); }
-pkg upgrade -y -o Dpkg::Options::="--force-confnew" || { warn "Termux package upgrade failed."; FAILED+=("pkg upgrade"); }
+setup_update_privileged() {
+  if (( EUID == 0 )); then
+    "$@"
+  else
+    sudo "$@"
+  fi
+}
+case "$HUNT_PLATFORM" in
+  termux)
+    pkg update -y || { warn "Termux package index update failed."; FAILED+=("pkg update"); }
+    pkg upgrade -y -o Dpkg::Options::="--force-confnew" || { warn "Termux package upgrade failed."; FAILED+=("pkg upgrade"); }
+    ;;
+  debian)
+    setup_update_privileged apt-get update -y || { warn "Debian package index update failed."; FAILED+=("apt-get update"); }
+    setup_update_privileged apt-get upgrade -y || { warn "Debian package upgrade failed."; FAILED+=("apt-get upgrade"); }
+    ;;
+  kali)
+    setup_update_privileged apt update -y || { warn "Kali package index update failed."; FAILED+=("apt update"); }
+    setup_update_privileged apt upgrade -y || { warn "Kali package upgrade failed."; FAILED+=("apt upgrade"); }
+    ;;
+  fedora)
+    setup_update_privileged dnf upgrade --refresh -y || { warn "Fedora package upgrade failed."; FAILED+=("dnf upgrade"); }
+    ;;
+  *)
+    warn "Unsupported platform ($HUNT_PLATFORM); skipping system package update."
+    ;;
+esac
 
 log "Base packages"
 install_base_packages() {
@@ -265,13 +290,23 @@ log "whatweb (modules/fingerprint.sh)"
 if command -v whatweb >/dev/null 2>&1; then
   log "whatweb already installed, skipping"
 elif checkout_tool "WhatWeb" https://github.com/urbanadventurer/WhatWeb "$HOME/WhatWeb" whatweb; then
-  if rewrite_ruby_shebang "$HOME/WhatWeb/whatweb" && chmod +x "$HOME/WhatWeb/whatweb"; then
+  if [ "$HUNT_PLATFORM" = termux ]; then
+    if rewrite_ruby_shebang "$HOME/WhatWeb/whatweb" && chmod +x "$HOME/WhatWeb/whatweb"; then
+      :
+    else
+      warn "WhatWeb entry point or Termux Ruby interpreter is unavailable."
+      FAILED+=("WhatWeb executable")
+    fi
+  elif chmod +x "$HOME/WhatWeb/whatweb"; then
+    :
+  else
+    warn "WhatWeb entry point could not be made executable."
+    FAILED+=("WhatWeb executable")
+  fi
+  if [ -x "$HOME/WhatWeb/whatweb" ]; then
     grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
       || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
     export PATH="$PATH:$HOME/WhatWeb"
-  else
-    warn "WhatWeb entry point or Termux Ruby interpreter is unavailable."
-    FAILED+=("WhatWeb executable")
   fi
 fi
 
@@ -282,18 +317,43 @@ elif checkout_tool "Nikto" https://github.com/sullo/nikto "$HOME/nikto" program/
   chmod +x "$HOME/nikto/program/nikto.pl" || FAILED+=("Nikto executable")
   # Create the wrapper only when the real Perl entry point exists.
   if [ -f "$HOME/nikto/program/nikto.pl" ]; then
-    cat > "$PREFIX/bin/nikto" <<'NIKTOWRAP'
+    if [ "$HUNT_PLATFORM" = termux ]; then
+      cat > "$PREFIX/bin/nikto" <<'NIKTOWRAP'
 #!/data/data/com.termux/files/usr/bin/bash
 exec perl "$HOME/nikto/program/nikto.pl" "$@"
 NIKTOWRAP
-    chmod +x "$PREFIX/bin/nikto"
+      chmod +x "$PREFIX/bin/nikto"
+    else
+      NIKTO_BIN="$HOME/.local/bin"
+      if mkdir -p "$NIKTO_BIN"; then
+        cat > "$NIKTO_BIN/nikto" <<'NIKTOWRAP'
+#!/usr/bin/env bash
+exec perl "$HOME/nikto/program/nikto.pl" "$@"
+NIKTOWRAP
+        chmod +x "$NIKTO_BIN/nikto" || FAILED+=("Nikto wrapper")
+        grep -Fq "$NIKTO_BIN" ~/.bashrc 2>/dev/null \
+          || printf 'export PATH="$PATH:%s"\n' "$NIKTO_BIN" >> ~/.bashrc
+        export PATH="$PATH:$NIKTO_BIN"
+      else
+        warn "Could not create $NIKTO_BIN."
+        FAILED+=("Nikto wrapper")
+      fi
+    fi
   else
-    rm -f "$PREFIX/bin/nikto"
+    if [ "$HUNT_PLATFORM" = termux ]; then
+      rm -f "$PREFIX/bin/nikto"
+    else
+      rm -f "$HOME/.local/bin/nikto"
+    fi
     FAILED+=("Nikto wrapper")
   fi
 else
   # Never leave a stale wrapper that makes command -v report a broken tool.
-  rm -f "$PREFIX/bin/nikto"
+  if [ "$HUNT_PLATFORM" = termux ]; then
+    rm -f "$PREFIX/bin/nikto"
+  else
+    rm -f "$HOME/.local/bin/nikto"
+  fi
 fi
 
 log "testssl.sh (modules/tls.sh -- preferred over sslscan when present)"
