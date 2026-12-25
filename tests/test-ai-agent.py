@@ -71,7 +71,8 @@ class Tests(unittest.TestCase):
               "https://evil.test [403] [Outside] [Apache]\n")
         write("targets/t/recon/subs.txt", f"api.{HOST}\nmail.{HOST}\nevil.test\n")
         encoded = json.dumps(findings.collect("t", HOST))
-        for expected in ("Welcome Portal", "HTTP status 200", "nginx", "PHP", "mail." + HOST):
+        for expected in ("Welcome Portal", "HTTP status 200", "nginx", "PHP",
+                        "Live HTTP endpoint", "mail." + HOST):
             self.assertIn(expected, encoded)
         self.assertNotIn("evil.test", encoded)
         self.assertNotIn("TOP_SECRET", encoded)
