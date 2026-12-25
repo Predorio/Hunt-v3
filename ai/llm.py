@@ -42,7 +42,7 @@ def reserve_cloud_budget(monthly_limit=None):
             raise LLMError("Cloud budget storage path is unsafe.")
     limit = cloud_monthly_limit() if monthly_limit is None else monthly_limit
     policy = RequestBudgetPolicy(
-        max_requests=limit, max_output_tokens=1500, timeout_seconds=120,
+        max_requests=limit, max_output_tokens=3000, timeout_seconds=120,
         max_retries=0, max_estimated_cost=None,
     )
     try:
@@ -168,7 +168,7 @@ class LLM:
         self.consent = consent or confirm_cloud_send
 
     def chat(self, messages, tools):
-        body = {"model": self.model, "messages": messages, "temperature": 0.2, "max_tokens": 1500}
+        body = {"model": self.model, "messages": messages, "temperature": 0.2, "max_tokens": 3000}
         if tools:
             body["tools"] = tools
         # Serialize once: this exact string is both displayed for cloud consent
