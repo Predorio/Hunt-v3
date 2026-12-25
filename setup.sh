@@ -1,4 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # setup.sh — V2 workspace init AND full dependency installation (Termux +
 # proot Debian). Earlier versions of this file only checked for deps and
 # told you the apt/pkg command to run yourself; this version actually
@@ -13,6 +13,22 @@ export DEBIAN_FRONTEND=noninteractive
 log(){ printf '\n\033[1;32m[+] %s\033[0m\n' "$*"; }
 warn(){ printf '\n\033[1;33m[!] %s\033[0m\n' "$*"; }
 FAILED=()
+
+source "$ROOT/core/platform.sh"
+hunt_detect_platform
+log "Detected platform: $HUNT_PLATFORM"
+
+if [ "$HUNT_PLATFORM" = unknown ]; then
+  os_release="${HUNT_OS_RELEASE_FILE:-/etc/os-release}"
+  if [ -r "$os_release" ]; then
+    os_id="$(awk -F= '$1 == "ID" { gsub(/"/, "", $2); print $2; exit }' "$os_release")"
+    pretty_name="$(awk -F= '$1 == "PRETTY_NAME" { sub(/^[^=]*=/, ""); gsub(/^"/, ""); sub(/"$/, ""); print; exit }' "$os_release")"
+    warn "Unsupported platform: $os_release reports ID='${os_id:-not set}' (${pretty_name:-PRETTY_NAME not set}). Supported platforms: Termux, Kali Linux, Debian, and Fedora. No setup changes were made."
+  else
+    warn "Unsupported platform: could not read $os_release. Supported platforms: Termux, Kali Linux, Debian, and Fedora. No setup changes were made."
+  fi
+  exit 0
+fi
 
 # ---- V2 workspace layout (unchanged) ----
 mkdir -p "$ROOT"/{config,core,modules,targets,runs,logs,reports,tests}
