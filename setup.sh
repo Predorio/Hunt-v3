@@ -27,6 +27,22 @@ trap 'termux-wake-unlock 2>/dev/null || true' EXIT
 # Clone a missing external tool, or update an existing checkout. A failed
 # pull does not invalidate an already-present tool; a failed first clone
 # or missing expected entry point is recorded as an installation failure.
+# Rewrite a cloned Ruby script's interpreter line for Termux. WhatWeb's
+# upstream /usr/bin/env ruby shebang cannot work on a stock Termux install.
+rewrite_ruby_shebang() {
+  local script="$1" ruby_bin="${2:-}" tmp
+  [ -n "$ruby_bin" ] || ruby_bin="$(command -v ruby 2>/dev/null || true)"
+  [ -n "$ruby_bin" ] && [ -x "$ruby_bin" ] || return 1
+  [ -f "$script" ] || return 1
+  tmp="$(mktemp "${script}.XXXXXX")" || return 1
+  if ! { printf '#!%s\n' "$ruby_bin"; tail -n +2 "$script"; } > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod +x "$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$script"
+}
+
 checkout_tool() {
   local label="$1" url="$2" dir="$3" entry="$4"
   if [ -d "$dir/.git" ]; then
@@ -182,12 +198,12 @@ log "whatweb (modules/fingerprint.sh)"
 if command -v whatweb >/dev/null 2>&1; then
   log "whatweb already installed, skipping"
 elif checkout_tool "WhatWeb" https://github.com/urbanadventurer/WhatWeb "$HOME/WhatWeb" whatweb; then
-  if chmod +x "$HOME/WhatWeb/whatweb"; then
+  if rewrite_ruby_shebang "$HOME/WhatWeb/whatweb" && chmod +x "$HOME/WhatWeb/whatweb"; then
     grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
       || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
     export PATH="$PATH:$HOME/WhatWeb"
   else
-    warn "WhatWeb entry point is not executable."
+    warn "WhatWeb entry point or Termux Ruby interpreter is unavailable."
     FAILED+=("WhatWeb executable")
   fi
 fi
