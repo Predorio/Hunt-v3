@@ -159,9 +159,35 @@ goi github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
 goi github.com/owasp-amass/amass/v4/...@master
 
 log "Python tools"
-# --break-system-packages: current Termux python marks itself
-# externally-managed (PEP 668); plain pip install fails outright without it.
-pip install --no-input --break-system-packages arjun sqlmap hashid || FAILED+=("pip tools")
+if [ "$HUNT_PLATFORM" = termux ]; then
+  # Termux's Python is externally-managed; preserve its established install.
+  pip install --no-input --break-system-packages arjun sqlmap hashid || FAILED+=("pip tools")
+else
+  PYENV_DIR="$ROOT/private/pyenv"
+  if [ ! -d "$PYENV_DIR" ]; then
+    if ! python3 -m venv "$PYENV_DIR"; then
+      FAILED+=("Python tools venv")
+    fi
+  fi
+
+  if [ -d "$PYENV_DIR" ]; then
+    PYENV_PIP=""
+    if [ -x "$PYENV_DIR/bin/pip" ]; then
+      PYENV_PIP="$PYENV_DIR/bin/pip"
+    elif [ -x "$PYENV_DIR/bin/pip3" ]; then
+      PYENV_PIP="$PYENV_DIR/bin/pip3"
+    fi
+
+    if [ -n "$PYENV_PIP" ]; then
+      grep -Fq "$PYENV_DIR/bin" ~/.bashrc 2>/dev/null \
+        || printf 'export PATH="$PATH:%s"\n' "$PYENV_DIR/bin" >> ~/.bashrc
+      export PATH="$PATH:$PYENV_DIR/bin"
+      "$PYENV_PIP" install --no-input arjun sqlmap hashid || FAILED+=("pip tools")
+    else
+      FAILED+=("Python tools venv pip")
+    fi
+  fi
+fi
 # Optional, slow to build (needs rust): pip install --break-system-packages mitmproxy
 
 log "gf patterns"
