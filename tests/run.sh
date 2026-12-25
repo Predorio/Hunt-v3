@@ -40,6 +40,7 @@ run_test test-nuclei-picker.sh
 run_test test-setup-fixes.sh
 run_test test-platform-detect.sh
 run_test test-package-maps.sh
+run_test test-update-platform.sh
 run_test test-auth-hardening.sh
 run_test test-request-budget.sh
 run_test test-persistent-budget.sh
