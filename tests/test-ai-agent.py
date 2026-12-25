@@ -161,9 +161,13 @@ class Tests(unittest.TestCase):
                             "which finding should I check first?", "SEND",
                             "run nmap scan on scope", "SEND", "NO", "SEND",
                             "password=TOP_SECRET", "SEND", "/quit"])
+            runner_cls = tools.Runner
             with patch.dict(os.environ, {"HUNT_ROOT": str(tmp)}, clear=False), \
                  patch.dict(os.environ, {"HUNT_LOCAL_MODEL": ""}, clear=False), \
                  patch("builtins.input", side_effect=lambda prompt="": next(answers)), \
+                 patch.object(agent, "Runner",
+                              side_effect=lambda label, host: runner_cls(
+                                  label, host, ask=lambda prompt: next(answers))), \
                  patch.object(agent, "load_cloud_credential", return_value="FAKE_GROQ_KEY"), \
                  patch.object(llm, "reserve_cloud_budget", return_value={"requests_remaining": 96}), \
                  redirect_stdout(output):
