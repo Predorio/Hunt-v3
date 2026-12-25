@@ -148,9 +148,6 @@ class Tests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         old_groq = dict(agent.PROVIDERS["groq"])
         old_local = dict(agent.PROVIDERS["local"])
-        answers = iter(["what is bug bounty", "SEND",
-                        "which finding should I check first?", "SEND",
-                        "run nmap scan on scope", "SEND", "NO", "SEND", "/quit"])
         output = io.StringIO()
         try:
             agent.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
@@ -158,7 +155,12 @@ class Tests(unittest.TestCase):
             agent.PROVIDERS["local"]["model"] = ""
             write("private/ai/routing-preference.json",
                   json.dumps({"version": 1, "preference": "cloud"}))
+            (tmp / "private/ai").chmod(0o700)
             (tmp / "private/ai/routing-preference.json").chmod(0o600)
+            answers = iter(["what is bug bounty", "SEND",
+                            "which finding should I check first?", "SEND",
+                            "run nmap scan on scope", "SEND", "NO", "SEND",
+                            "password=TOP_SECRET", "SEND", "/quit"])
             with patch.dict(os.environ, {"HUNT_ROOT": str(tmp)}, clear=False), \
                  patch.dict(os.environ, {"HUNT_LOCAL_MODEL": ""}, clear=False), \
                  patch("builtins.input", side_effect=lambda prompt="": next(answers)), \
@@ -172,12 +174,16 @@ class Tests(unittest.TestCase):
             for expected in ("what is bug bounty", "which finding should I check first?",
                              "run nmap scan on scope"):
                 self.assertIn(expected, joined)
-            self.assertEqual(len(seen), 4)
+            self.assertEqual(len(seen), 5)
             self.assertTrue(all(req["model"] == "openai/gpt-oss-120b" for req in seen))
             self.assertTrue(all("tools" in req for req in seen[:3]))
             self.assertIn("Local model is not configured", output.getvalue())
             self.assertIn("Approval needed: scan", output.getvalue())
             self.assertIn("operator declined", output.getvalue())
+            self.assertNotIn("TOP_SECRET", json.dumps(seen))
+            displayed = output.getvalue()
+            self.assertLess(displayed.index("Redaction changed your question"),
+                            displayed.index("CLOUD REQUEST SUMMARY"))
             self.assertFalse((tmp / "scan.ran").exists())
         finally:
             server.shutdown(); server.server_close(); thread.join(timeout=2)
