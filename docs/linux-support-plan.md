@@ -96,10 +96,11 @@ Kali's repositories may carry different versions or package names from plain Deb
 
 ## 5. Suggested implementation sequence (after review)
 
-1. Make setup entry and platform detection portable; add tests using mocked os-release/environment detection.
+1. Make setup entry and platform detection portable; add tests using mocked os-release/environment detection, including Kali precedence over `ID_LIKE=debian`.
 2. Add package maps and a single package-install helper; verify Kali package names/repositories separately from Debian, and test command selection without invoking real package managers. Apply the command-exists-before-install rule consistently to all platforms and tool sources.
 3. Isolate Python dependencies and make user-local tool paths portable.
 4. Gate Termux API/proot behavior and clean up platform-specific banner/help text.
-5. Extend update.sh to use the same platform detection and package-manager abstraction, including dnf for Fedora.\n6. Add Debian, Kali, and Fedora CI jobs or disposable VM/container smoke tests. Verify core HUNT tests separately from optional scanner installation; unit-test jobs should not require the full scanner toolchain.
+5. Extend update.sh to use the same platform detection and package-manager abstraction, including dnf for Fedora.
+6. Add Debian, Kali, and Fedora CI jobs or disposable VM/container smoke tests. Verify core HUNT tests separately from optional scanner installation; unit-test jobs should not require the full scanner toolchain.
 
 **Out of scope for this planning PR:** changes to setup.sh, hunt.sh, core/*.sh, modules/*.sh, runtime behavior, package installation, or scanner execution.
