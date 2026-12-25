@@ -290,10 +290,10 @@ set_ai_routing_menu() {
     local|cloud|hybrid) ;;
     *)
       echo "Invalid routing preference."
-      return 1
+      return 0
       ;;
   esac
-  bash "$ROOT/ai/hunt-ai.sh" routing-preference "$preference"
+  bash "$ROOT/ai/hunt-ai.sh" routing-preference "$preference" || echo "Could not update the routing preference."
 }
 
 ai_menu() {
