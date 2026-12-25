@@ -290,20 +290,21 @@ log "whatweb (modules/fingerprint.sh)"
 if command -v whatweb >/dev/null 2>&1; then
   log "whatweb already installed, skipping"
 elif checkout_tool "WhatWeb" https://github.com/urbanadventurer/WhatWeb "$HOME/WhatWeb" whatweb; then
+  WHATWEB_READY=0
   if [ "$HUNT_PLATFORM" = termux ]; then
     if rewrite_ruby_shebang "$HOME/WhatWeb/whatweb" && chmod +x "$HOME/WhatWeb/whatweb"; then
-      :
+      WHATWEB_READY=1
     else
       warn "WhatWeb entry point or Termux Ruby interpreter is unavailable."
       FAILED+=("WhatWeb executable")
     fi
   elif chmod +x "$HOME/WhatWeb/whatweb"; then
-    :
+    WHATWEB_READY=1
   else
     warn "WhatWeb entry point could not be made executable."
     FAILED+=("WhatWeb executable")
   fi
-  if [ -x "$HOME/WhatWeb/whatweb" ]; then
+  if (( WHATWEB_READY )); then
     grep -q 'PATH.*WhatWeb' ~/.bashrc 2>/dev/null \
       || echo 'export PATH="$PATH:$HOME/WhatWeb"' >> ~/.bashrc
     export PATH="$PATH:$HOME/WhatWeb"
