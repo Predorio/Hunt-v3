@@ -1,6 +1,6 @@
 # HUNT V2 Linux support plan
 
-**Scope:** planning only. This inventories the current main branch and proposes a shared setup path for Termux, Debian, and Fedora. It does not authorize or include installer changes.
+**Scope:** planning only. This inventories the current main branch and proposes a shared setup path for Termux, Debian, Kali Linux, and Fedora. It does not authorize or include installer changes.
 
 ## 1. Current platform-specific inventory
 
@@ -17,6 +17,7 @@ The inventory covers setup.sh, hunt.sh, every core/*.sh, and every modules/*.sh 
 | setup.sh hashcat comment | Says hashcat is skipped on Android without root/OpenCL and directs users to Debian proot. | Reassess by host capability, not OS name. Native Debian/Fedora can use supported CPU/GPU backends; report unsupported hardware/backend clearly. |
 | setup.sh WhatWeb/Nikto/testssl PATH | Persists cloned tool directories by editing ~/.bashrc. Nikto wrapper is written to $PREFIX/bin/nikto and has a hard-coded Termux Bash shebang. | Use a platform-neutral user bin directory such as ~/.local/bin or a HUNT-managed tools directory added to PATH. Generate a portable /usr/bin/env bash wrapper; do not write into $PREFIX on Linux. |
 | setup.sh Debian proot section | Installs/logs into Debian using proot-distro, then runs apt provisioning including Caido CLI and Metasploit. This is a Termux container workflow, not host setup. | On native Debian, provision the host and do not install another Debian container. On Fedora, do not run apt commands; Caido/Metasploit need a separate distro-neutral or Fedora-specific design. |
+| update.sh (maintenance path) | Existing updater handles `pkg` and `apt` system upgrades but does not update Fedora packages. | Add platform detection shared with setup: Termux `pkg`, Debian/Kali `apt`, Fedora `dnf`; clearly distinguish system package updates from HUNT-managed tool updates. |
 | setup.sh final diagnostics | Suggests pkg install, instructs source ~/.bashrc, and prints the deb alias and proot-specific instructions. | Print recovery commands using the selected package manager; describe shell startup changes only if made. Show proot/alias guidance only on Termux. |
 | hunt.sh banner | Describes HUNT as “Termux + Debian proot”, labels external tools as Debian, and tells the operator to enter Debian with deb. The menu/runtime itself does not invoke Termux APIs or use Termux paths. | Make the banner platform-neutral. Show proot/deb guidance only on Termux; on Debian/Fedora say tools run on the host. |
 | core/nuclei_picker.sh | Missing-fzf warning tells the user to run pkg install fzf. The picker itself uses portable Bash and standard utilities. | Keep picker behavior; make the hint platform-aware or generic. Debian package: fzf. Fedora package: fzf. |
@@ -63,8 +64,15 @@ These are proposed host package equivalents for the current base/development dep
 | Certificates / archives | ca-certificates unzip zip | ca-certificates unzip zip | Add tar where not already present. |
 | Android platform tools | android-tools-adb (package name may vary) | android-tools | Optional only; not a core HUNT dependency. |
 | Termux API / proot-distro | No equivalent package | No equivalent package | Android/Termux-specific; skip on native Linux. |
+| libssh development headers (Hydra SSH module) | libssh (Termux package) | libssh-dev | libssh-devel | Include this dependency when building Hydra, or explicitly report that SSH protocol support is omitted. Verify package availability in the selected repositories. |
 
 Additional HUNT tools are not all distro packages. Go-based scanners (subfinder, httpx, dnsx, katana, nuclei, ffuf, gau, waybackurls, assetfinder, anew, gf, unfurl, dalfox, naabu, amass) can retain the existing Go installation method if upstreams support the host architecture. Python tools (Arjun, sqlmap, hashid, XSStrike, SSTImap, wafw00f, Corsy dependencies) should use an isolated venv or pipx. Commix, WhatWeb, Nikto, and testssl.sh are cloned upstream tools; their runtime dependencies and launchers need distro-neutral paths. WPScan is a Ruby gem and needs a supported Ruby/gem installation strategy. Hydra and John source builds need per-distro development dependency checks. Hashcat should be optional and capability-detected, not categorically disabled on Linux.
+
+### Kali Linux package considerations
+
+Kali is a first-class supported platform, not merely an accidental Debian derivative. Detect it explicitly from `/etc/os-release` (normally `ID=kali`, with `ID_LIKE=debian`) before generic Debian matching, and set `HUNT_PLATFORM=kali`. Use `apt` for package operations, but keep a Kali-specific package map/override layer because Kali editions and metapackages may already provide tools such as nmap, hydra, sqlmap, nikto, amass, and john. Do not assume any particular tool is installed just because the host is Kali; detect it at runtime.
+
+Kali's repositories may carry different versions or package names from plain Debian. In particular, availability of packages such as `sslscan` and `testssl.sh` can differ. During implementation, verify every package name and repository availability against each supported release and enabled repository; do not infer Kali availability from Debian mappings or vice versa.
 
 ## 3. Proposed OS detection and shared setup structure
 
@@ -72,10 +80,10 @@ Additional HUNT tools are not all distro packages. Go-based scanners (subfinder,
 2. Detect Termux first using TERMUX_VERSION and/or the canonical Termux prefix (for example, $PREFIX under /data/data/com.termux/files/usr). Do not treat the mere presence of $PREFIX as proof unless it matches the Termux environment.
 3. For native Linux, use ID=debian (optionally allow Debian derivatives such as Ubuntu only if support is explicitly intended) or ID=fedora. Reject unsupported distributions with a clear message before changing the system.
 4. Set one platform variable such as HUNT_PLATFORM=termux|debian|fedora and one package-manager abstraction. Keep workspace setup, tool checkout functions, Go tool list, and common configuration shared. Put only package names and platform-specific operations in small per-platform maps/functions.
-5. Group dependencies by purpose (base runtime, build dependencies, optional tools, browser/Java) and install them through one helper. This avoids three copies of setup and lets optional packages fail independently.
-6. Keep checkout_tool and Go installation shared. Put Python tools in a dedicated venv on Debian/Fedora; activate it for installation and arrange its executable path without changing system Python.
-7. Move PATH setup to a consistent user-local bin/tools directory and document shell integration. Avoid assuming every user runs Bash interactively or that ~/.bashrc is always sourced. Only create Termux's deb alias and proot shell setup on Termux.
-8. Print diagnostics and manual recovery commands using the selected package manager. Detect optional tools with command -v and show which optional capabilities were skipped.
+5. Before attempting to install any tool or dependency on every platform, check availability with `command -v` (or an appropriate equivalent for non-command packages). If already present, print a consistent message such as `<tool> already installed, skipping`. This is a universal idempotency rule, not a Kali-only optimization; retain/standardize checks that already exist in the current script. For packages that provide several commands, check the actual executable(s) required by HUNT.\n6. Group dependencies by purpose (base runtime, build dependencies, optional tools, browser/Java) and install them through one helper. This avoids three copies of setup and lets optional packages fail independently.
+7. Keep checkout_tool and Go installation shared. Put Python tools in a dedicated venv on Debian/Fedora; activate it for installation and arrange its executable path without changing system Python.
+8. Move PATH setup to a consistent user-local bin/tools directory and document shell integration. Avoid assuming every user runs Bash interactively or that ~/.bashrc is always sourced. Only create Termux's deb alias and proot shell setup on Termux.
+9. Print diagnostics and manual recovery commands using the selected package manager. Detect optional tools with command -v and show which optional capabilities were skipped.
 
 ## 4. Termux-only features and clean skip behavior
 
@@ -88,9 +96,9 @@ Additional HUNT tools are not all distro packages. Go-based scanners (subfinder,
 ## 5. Suggested implementation sequence (after review)
 
 1. Make setup entry and platform detection portable; add tests using mocked os-release/environment detection.
-2. Add package maps and a single package-install helper; test command selection without invoking real package managers.
+2. Add package maps and a single package-install helper; verify Kali package names/repositories separately from Debian, and test command selection without invoking real package managers. Apply the command-exists-before-install rule consistently to all platforms and tool sources.
 3. Isolate Python dependencies and make user-local tool paths portable.
 4. Gate Termux API/proot behavior and clean up platform-specific banner/help text.
-5. Add Debian and Fedora CI jobs or disposable VM/container smoke tests. Verify core HUNT tests separately from optional scanner installation; unit-test jobs should not require the full scanner toolchain.
+5. Extend update.sh to use the same platform detection and package-manager abstraction, including dnf for Fedora.\n6. Add Debian, Kali, and Fedora CI jobs or disposable VM/container smoke tests. Verify core HUNT tests separately from optional scanner installation; unit-test jobs should not require the full scanner toolchain.
 
 **Out of scope for this planning PR:** changes to setup.sh, hunt.sh, core/*.sh, modules/*.sh, runtime behavior, package installation, or scanner execution.
