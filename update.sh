@@ -9,8 +9,9 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 HUNT_ROOT="$ROOT"
 source "$ROOT/core/common.sh"
 source "$ROOT/core/logging.sh"
+source "$ROOT/core/platform.sh"
+hunt_detect_platform
 
-hunt_log_init "$ROOT/logs/update-$(date -u +%Y%m%dT%H%M%SZ).log"
 FAILED=()
 
 run_section() {
@@ -24,15 +25,38 @@ run_section() {
   fi
 }
 
-# --- 1. Base system (pkg on Termux, apt on Debian/Ubuntu) ---
-section_system() {
-  if command -v pkg >/dev/null 2>&1; then
-    pkg update -y && pkg upgrade -y
-  elif command -v apt >/dev/null 2>&1; then
-    sudo apt update -y && sudo apt upgrade -y
+# Run Linux package managers with privilege only when needed. Termux
+# never enters this helper and does not require or provide sudo.
+hunt_update_privileged() {
+  if (( EUID == 0 )); then
+    "$@"
   else
-    echo "Neither pkg nor apt found -- skipping base system upgrade."
+    sudo "$@"
   fi
+}
+
+# --- 1. Base system (platform-specific package manager) ---
+section_system() {
+  case "${HUNT_PLATFORM:-unknown}" in
+    termux)
+      pkg update -y && pkg upgrade -y
+      ;;
+    debian)
+      hunt_update_privileged apt-get update -y &&
+        hunt_update_privileged apt-get upgrade -y
+      ;;
+    kali)
+      hunt_update_privileged apt update -y &&
+        hunt_update_privileged apt upgrade -y
+      ;;
+    fedora)
+      hunt_update_privileged dnf upgrade --refresh -y
+      ;;
+    *)
+      hunt_warn "Unsupported platform (${HUNT_PLATFORM:-unknown}); skipping base system upgrade."
+      return 0
+      ;;
+  esac
 }
 
 # --- 2. Your original maintenance script, if you still keep one ---
@@ -123,17 +147,21 @@ section_gems() {
   fi
 }
 
-run_section "Base system (pkg/apt)"       section_system
-run_section "Original update.sh"          section_original
-run_section "Go-installed recon tools"    section_go_tools
-run_section "Nuclei templates"            section_nuclei_templates
-run_section "Git-cloned tools (config/update-targets.txt)" section_git_repos
-run_section "Ruby gems (wpscan)"          section_gems
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  hunt_log_init "$ROOT/logs/update-$(date -u +%Y%m%dT%H%M%SZ).log"
+  hunt_info "Detected platform: $HUNT_PLATFORM"
+  run_section "Base system (platform package manager)" section_system
+  run_section "Original update.sh"          section_original
+  run_section "Go-installed recon tools"    section_go_tools
+  run_section "Nuclei templates"            section_nuclei_templates
+  run_section "Git-cloned tools (config/update-targets.txt)" section_git_repos
+  run_section "Ruby gems (wpscan)"          section_gems
 
-echo
-if [ "${#FAILED[@]}" -eq 0 ]; then
-  hunt_info "All sections completed without reported errors."
-else
-  hunt_warn "Sections that reported a problem: ${FAILED[*]} -- see $HUNT_LOG_FILE"
+  echo
+  if [ "${#FAILED[@]}" -eq 0 ]; then
+    hunt_info "All sections completed without reported errors."
+  else
+    hunt_warn "Sections that reported a problem: ${FAILED[*]} -- see $HUNT_LOG_FILE"
+  fi
+  echo "Add more git-cloned tools to update next time: $ROOT/config/update-targets.txt"
 fi
-echo "Add more git-cloned tools to update next time: $ROOT/config/update-targets.txt"
