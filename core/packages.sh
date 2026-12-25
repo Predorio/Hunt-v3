@@ -86,7 +86,7 @@ hunt_package_install() {
   esac
 }
 hunt_install_capability() {
-  local capability="§{1:-}" platform="§{HUNT_PLATFORM:-unknown}"
+  local capability="${1:-}" platform="${HUNT_PLATFORM:-unknown}"
   local manager="" list="" check="" key=""
   local -a packages=()
   [[ -n "$capability" ]] || { printf 'Capability name is required.\n' >&2; return 1; }
@@ -96,18 +96,18 @@ hunt_install_capability() {
     fedora) manager=dnf ;;
     *) printf 'Refusing to install %s: unsupported platform (%s).\n' "$capability" "$platform" >&2; return 1 ;;
   esac
-  check="§{HUNT_CHECK_COMMAND[$capability]-}"
+  check="${HUNT_CHECK_COMMAND[$capability]-}"
   if [[ -n "$check" ]] && hunt_command_exists "$check"; then
     printf '%s already installed, skipping\n' "$capability"; return 0
   fi
   key="$platform|$capability"
-  list="§{HUNT_PACKAGE_MAP[$key]-}"
+  list="${HUNT_PACKAGE_MAP[$key]-}"
   [[ -n "$list" ]] || { printf 'No verified package mapping for capability %s on %s; skipping.\n' "$capability" "$platform" >&2; return 1; }
   read -r -a packages <<< "$list"
   printf 'Platform: %s\nPackage manager: %s\nPackage name(s): %s\n' "$platform" "$manager" "$list"
   printf 'Would run: %s install -y %s\n' "$manager" "$list"
-  if [[ "§{HUNT_INSTALL_EXECUTE:-0}" != 1 ]]; then
+  if [[ "${HUNT_INSTALL_EXECUTE:-0}" != 1 ]]; then
     printf 'Dry run only; set HUNT_INSTALL_EXECUTE=1 to enable installation.\n'; return 0
   fi
-  hunt_package_install "$manager" "§{packages[@]}"
+  hunt_package_install "$manager" "${packages[@]}"
 }
