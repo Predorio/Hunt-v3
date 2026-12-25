@@ -312,7 +312,7 @@ elif checkout_tool "WhatWeb" https://github.com/urbanadventurer/WhatWeb "$HOME/W
 fi
 
 log "nikto (modules/fingerprint.sh)"
-if command -v nikto >/dev/null 2>&1 && [ -f "$HOME/nikto/program/nikto.pl" ]; then
+if command -v nikto >/dev/null 2>&1 && { [ "$HUNT_PLATFORM" != termux ] || [ -f "$HOME/nikto/program/nikto.pl" ]; }; then
   log "nikto already installed, skipping"
 elif checkout_tool "Nikto" https://github.com/sullo/nikto "$HOME/nikto" program/nikto.pl; then
   chmod +x "$HOME/nikto/program/nikto.pl" || FAILED+=("Nikto executable")
