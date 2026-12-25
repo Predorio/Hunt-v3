@@ -267,7 +267,7 @@ manage_ai_keys_menu() {
       ;;
     *)
       echo "Invalid provider."
-      return 1
+      return 0
       ;;
   esac
   read -r -p "Action (set/remove/status): " action
@@ -275,10 +275,10 @@ manage_ai_keys_menu() {
     set|remove|status) ;;
     *)
       echo "Invalid action."
-      return 1
+      return 0
       ;;
   esac
-  bash "$ROOT/ai/hunt-ai.sh" key "$action" "$provider"
+  bash "$ROOT/ai/hunt-ai.sh" key "$action" "$provider" || echo "API key operation did not complete successfully."
 }
 
 set_ai_routing_menu() {
