@@ -22,7 +22,7 @@ check termux python pkg python
 check termux dns-tools pkg dnsutils
 check termux openssh-client pkg openssh
 check kali git apt-get git
-check kali python apt-get "python3 python3-pip python3-venv"
+check kali python apt "python3 python3-pip python3-venv"
 check kali dns-tools apt-get dnsutils
 check debian git apt-get git
 check debian python apt-get "python3 python3-pip python3-venv"

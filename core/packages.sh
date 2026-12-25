@@ -81,6 +81,7 @@ hunt_package_install() {
   case "$manager" in
     pkg) pkg install -y "$@" ;;
     apt-get) apt-get install -y "$@" ;;
+    apt) apt install -y "$@" ;;
     dnf) dnf install -y "$@" ;;
     *) printf 'Unsupported package manager: %s\n' "$manager" >&2; return 1 ;;
   esac
@@ -92,7 +93,8 @@ hunt_install_capability() {
   [[ -n "$capability" ]] || { printf 'Capability name is required.\n' >&2; return 1; }
   case "$platform" in
     termux) manager=pkg ;;
-    kali|debian) manager=apt-get ;;
+    debian) manager=apt-get ;;
+    kali) manager=apt ;;
     fedora) manager=dnf ;;
     *) printf 'Refusing to install %s: unsupported platform (%s).\n' "$capability" "$platform" >&2; return 1 ;;
   esac
