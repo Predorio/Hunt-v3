@@ -42,6 +42,7 @@ run_test test-platform-detect.sh
 run_test test-package-maps.sh
 run_test test-setup-base-packages.sh
 run_test test-setup-go-env.sh
+run_test test-setup-python-tools.sh
 run_test test-update-platform.sh
 run_test test-auth-hardening.sh
 run_test test-request-budget.sh
