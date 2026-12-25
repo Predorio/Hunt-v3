@@ -126,12 +126,16 @@ install_base_packages
 # unlike testssl.sh/nikto/whatweb below, which aren't packaged anywhere.
 
 log "Go env"
-grep -q 'GOPATH' ~/.bashrc 2>/dev/null || cat >> ~/.bashrc << 'RC'
+grep -q 'GOPATH' ~/.bashrc 2>/dev/null || {
+  cat >> ~/.bashrc << 'RC'
 export GOPATH=$HOME/go
 export PATH=$PATH:$GOPATH/bin
 export PATH=$PATH:$HOME/john/run
-alias deb='proot-distro login debian --shared-tmp'
 RC
+  if [ "$HUNT_PLATFORM" = termux ]; then
+    printf '%s\n' "alias deb='proot-distro login debian --shared-tmp'" >> ~/.bashrc
+  fi
+}
 export GOPATH=$HOME/go; export PATH=$PATH:$GOPATH/bin
 
 goi(){ log "go install $1"; go install -v "$1" || FAILED+=("$1"); }
