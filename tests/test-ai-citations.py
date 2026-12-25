@@ -86,7 +86,7 @@ class CitationTests(unittest.TestCase):
             f"[POC][R][GET] https://{HOST}/search/item-{i}?q=%3Cscript%3E"
             for i in range(28)
         ]
-        content = "\\n".join(rows) + "\\n"
+        content = "\n".join(rows) + "\n"
         output.write_text(content)
         all_ids = list(findings.collect("t", HOST))
         self.assertEqual(len(all_ids), 28)
