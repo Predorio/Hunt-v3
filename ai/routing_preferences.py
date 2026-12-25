@@ -94,11 +94,11 @@ def main(argv=None):
         save_preference(path, args.preference)
         print("HUNT AI routing preference saved: " + args.preference.upper())
         if args.preference == "hybrid":
-            print("Hybrid is Local-first and never silently falls back to Cloud.")
+            print('Hybrid uses Local when available. Otherwise choose Cloud explicitly with "hunt-ai.sh routing-preference cloud". No fallback occurs.')
         elif args.preference == "local":
-            print("All supported tasks stay on the configured Local provider.")
+            print("All questions use only the configured Local provider. If unavailable, requests stop.")
         else:
-            print("Only cloud-eligible tasks may use Cloud; local-only tasks remain Local.")
+            print("Any question may use Cloud after redaction and a fresh SEND confirmation.")
         return 0
     except (RoutingPreferenceError, OSError) as exc:
         print("Routing preference error: " + str(exc), file=sys.stderr)

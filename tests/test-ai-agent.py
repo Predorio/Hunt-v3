@@ -110,6 +110,80 @@ class Tests(unittest.TestCase):
         self.assertIn("cut off", answer)
         self.assertIn("output-token limit", answer)
 
+    def test_cloud_send_summary_shows_newest_messages_and_tool_results(self):
+        payload = json.dumps({"model": "test-model", "messages": [
+            {"role": "user", "content": f"old question {i}"} for i in range(7)
+        ] + [{"role": "tool", "content": "newest redacted tool result"}], "tools": []})
+        summary = llm.cloud_request_summary(payload)
+        self.assertIn("newest redacted tool result", summary)
+        self.assertNotIn("old question 0", summary)
+        self.assertIn("earlier message(s) omitted", summary)
+
+    def test_real_program_loop_routes_groq_without_local_model(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        import io
+        seen = []
+        class GroqMock(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                seen.append(body)
+                user_text = " ".join(m.get("content", "") for m in body["messages"]
+                                     if m.get("role") == "user")
+                if "run nmap scan on scope" in user_text and not any(
+                        m.get("role") == "tool" for m in body["messages"]):
+                    message = {"role": "assistant", "content": "I can request the approved scan tool.",
+                               "tool_calls": [{"id": "scan-call", "type": "function",
+                                               "function": {"name": "run_scan", "arguments": "{}"}}]}
+                    finish = "tool_calls"
+                else:
+                    message = {"role": "assistant", "content": "Cloud test response."}
+                    finish = "stop"
+                data = json.dumps({"choices": [{"message": message, "finish_reason": finish}]}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+            def log_message(self, *args): pass
+
+        server = HTTPServer(("127.0.0.1", 0), GroqMock)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        old_groq = dict(agent.PROVIDERS["groq"])
+        old_local = dict(agent.PROVIDERS["local"])
+        answers = iter(["what is bug bounty", "SEND",
+                        "which finding should I check first?", "SEND",
+                        "run nmap scan on scope", "SEND", "NO", "SEND", "/quit"])
+        output = io.StringIO()
+        try:
+            agent.PROVIDERS["groq"]["base_url"] = f"http://127.0.0.1:{server.server_port}/v1"
+            agent.PROVIDERS["groq"]["model"] = "openai/gpt-oss-120b"
+            agent.PROVIDERS["local"]["model"] = ""
+            write("private/ai/routing-preference.json",
+                  json.dumps({"version": 1, "preference": "cloud"}))
+            (tmp / "private/ai/routing-preference.json").chmod(0o600)
+            with patch.dict(os.environ, {"HUNT_ROOT": str(tmp)}, clear=False), \
+                 patch.dict(os.environ, {"HUNT_LOCAL_MODEL": ""}, clear=False), \
+                 patch("builtins.input", side_effect=lambda prompt="": next(answers)), \
+                 patch.object(agent, "load_cloud_credential", return_value="FAKE_GROQ_KEY"), \
+                 patch.object(llm, "reserve_cloud_budget", return_value={"requests_remaining": 96}), \
+                 redirect_stdout(output):
+                agent.main(["t", HOST, "--mode", "agent"])
+            prompts = [" ".join(m.get("content", "") for m in req["messages"]
+                                if m.get("role") == "user") for req in seen]
+            joined = "\n".join(prompts)
+            for expected in ("what is bug bounty", "which finding should I check first?",
+                             "run nmap scan on scope"):
+                self.assertIn(expected, joined)
+            self.assertEqual(len(seen), 4)
+            self.assertTrue(all(req["model"] == "openai/gpt-oss-120b" for req in seen))
+            self.assertTrue(all("tools" in req for req in seen[:3]))
+            self.assertIn("Local model is not configured", output.getvalue())
+            self.assertIn("Approval needed: scan", output.getvalue())
+            self.assertIn("operator declined", output.getvalue())
+            self.assertFalse((tmp / "scan.ran").exists())
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
+            agent.PROVIDERS["groq"].clear(); agent.PROVIDERS["groq"].update(old_groq)
+            agent.PROVIDERS["local"].clear(); agent.PROVIDERS["local"].update(old_local)
+
     def test_cloud_send_summary_and_v_full_body_option(self):
         from contextlib import redirect_stdout
         from unittest.mock import patch

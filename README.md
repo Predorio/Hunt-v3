@@ -734,11 +734,10 @@ with restrictive permissions. The default is **Hybrid**.
     bash ai/hunt-ai.sh routing-preference local
     bash ai/hunt-ai.sh routing-preference cloud
 
-- **Local** uses only the configured loopback Local provider. If unavailable, HUNT stops the request.
-- **Cloud** uses Cloud only for explicit cloud-eligible task classes. Credential, session, raw-URL, authenticated-evidence and secret-analysis tasks always remain Local, even with Cloud selected. Every Cloud request still requires the existing exact request-body preview and fresh `SEND`.
-- **Hybrid** is Local-first. It never falls back to Cloud when Local is missing or fails.
-- Ambiguous or unclassified requests are conservatively treated as local-only. If Local is unavailable, HUNT blocks the request.
-- Classification is deterministic and local; the question is not sent to Cloud to decide whether it is safe to send.
+- **Local** uses only the configured loopback Local provider. Every question stays Local; if Local is unavailable, HUNT stops the request.
+- **Cloud** may receive any question, regardless of topic, after best-effort redaction and a fresh exact-body `SEND` confirmation. If redaction changes the question because it contains a secret or personal value, HUNT tells you before showing the Cloud preview. Review the preview before sending.
+- **Hybrid** uses Local whenever a Local model is available. If no Local model is available, HUNT stops and tells you to run `hunt-ai.sh routing-preference cloud` to choose Cloud explicitly. It never silently falls back.
+- Topic classification never blocks Cloud. The selected preference—not the subject of the question—determines the route.
 - HUNT prints the selected provider and model before each provider request. A provider error stops that request; there is no automatic retry, provider switch or fallback.
 
 Set a Local model with `HUNT_LOCAL_MODEL` or `--local-model`. Set a Cloud model with `--model` when the provider has no default.

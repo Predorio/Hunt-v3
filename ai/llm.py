@@ -114,7 +114,10 @@ def cloud_request_summary(payload):
             f"Messages: {len(messages)}",
             f"Tools: {len(body.get('tools', [])) if isinstance(body.get('tools', []), list) else 0}"]
     from findings import redact
-    for item in messages[:5]:
+    recent = messages[-5:]
+    if len(messages) > len(recent):
+        rows.append(f"... {len(messages) - len(recent)} earlier message(s) omitted")
+    for item in recent:
         if not isinstance(item, dict):
             continue
         role = str(item.get("role", "message"))[:20]
@@ -123,8 +126,6 @@ def cloud_request_summary(payload):
             rows.append(f"{role}: {redact(content, 110).replace(chr(10), ' ')}")
         elif item.get("tool_calls"):
             rows.append(f"{role}: {len(item['tool_calls'])} tool call(s)")
-    if len(messages) > 5:
-        rows.append(f"... {len(messages) - 5} more message(s)")
     return "\n".join(rows)
 
 

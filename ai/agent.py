@@ -179,7 +179,11 @@ def main(argv=None):
     print(f"HUNT AI {args.mode} mode. Routing preference: {preference.upper()}.")
     print("Type '/quit' or '/exit' to quit, 'findings' to list findings.")
     if not local_available:
-        print("Local model is not configured. Set HUNT_LOCAL_MODEL or pass --local-model; no Cloud fallback will occur.")
+        print("Local model is not configured.")
+        if preference == "hybrid":
+            print('Hybrid stays local. To choose Cloud explicitly, run "hunt-ai.sh routing-preference cloud".')
+        elif preference == "local":
+            print("Local preference is enabled; requests will stop until a Local model is configured.")
 
     while True:
         try:
@@ -230,6 +234,8 @@ def main(argv=None):
             audit("route", preference=preference, task=task, provider=provider_id,
                   model=model, reason=decision["reason"])
             sent = question if provider_id == "local" else redact(question, 2000)
+            if provider_id != "local" and sent != question:
+                print("Redaction changed your question before Cloud transfer; a secret or personal value may have been removed. Review the preview carefully before typing SEND.")
             print("\n" + agent.ask(sent))
             if agent.llm.is_local:
                 print(f"[requests this session: {agent.llm.requests}]")
