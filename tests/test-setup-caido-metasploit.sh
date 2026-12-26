@@ -140,7 +140,7 @@ warn() { printf '%s\n' "$*" >> "$WARNINGS"; }
 
 run_case() {
  local arch="$1" label="$2" home="$TMP/home-$2" tmpdir="$TMP/tmp-$2" bindir="$TMP/bin-$2"
- mkdir -p "$home" "$tmpdir" "$bindir"; : > "$home/.bashrc"; : > "$CALLS"; : > "$WARNINGS"
+ mkdir -p "$home" "$tmpdir" "$bindir"; printf 'export PATH="$PATH:%s"\n' "$home/.local/bin" > "$home/.bashrc"; : > "$CALLS"; : > "$WARNINGS"
  export TEST_ARCH="$arch" HOME="$home" TMPDIR="$tmpdir" MSF_TEST_BIN="$bindir"
  export MSF_MARKER="$TMP/msf-$label"
  PATH="$bindir:/usr/bin:/bin" HUNT_PLATFORM=debian source "$TMP/linux.sh"
