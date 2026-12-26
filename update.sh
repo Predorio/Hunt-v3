@@ -150,7 +150,7 @@ section_gems() {
 
 # --- 7. Caido CLI and Metasploit (native Linux or Termux Debian proot) ---
 section_caido_metasploit() {
-  local platform="\${HUNT_PLATFORM:-unknown}"
+  local platform="${HUNT_PLATFORM:-unknown}"
 
   if [[ "$platform" == termux ]]; then
     if ! command -v proot-distro >/dev/null 2>&1; then
@@ -217,8 +217,9 @@ PROOT_UPDATE
       ;;
   esac
 
+  local update_failed=0
   if command -v caido-cli >/dev/null 2>&1; then
-    local caido_arch="" host_arch caido_home caido_bin caido_archive release url update_failed=0
+    local caido_arch="" host_arch caido_home caido_bin caido_archive release url
     host_arch="$(uname -m)"
     case "$host_arch" in
       aarch64|arm64) caido_arch="aarch64" ;;
