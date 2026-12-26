@@ -94,8 +94,17 @@ distribution Python package protections.
 Use this path on a native Debian, Kali Linux, or Fedora installation.
 Do not run the Termux `pkg` commands or create a Debian proot on these
 systems. You need Git, internet access, sufficient free storage, and
-permission to install system packages. `setup.sh` uses `sudo` for package
-operations when it is not already running as root.
+permission to install system packages.
+
+**Important:** native package mapping is a dry run by default.
+`setup.sh` prints the package-manager commands for each mapped capability;
+it does not execute those installs unless `HUNT_INSTALL_EXECUTE=1` is set.
+The package helper invokes `apt-get`, `apt`, or `dnf` directly (without
+`sudo`). For a normal non-root shell, copy the printed command and run it
+with the appropriate privilege, such as `sudo`, then rerun `bash setup.sh`.
+Do not run the entire setup script with `sudo`: its user-level tool
+checkouts, Python environment, and configuration are intended to belong
+to your normal account.
 
 Install Git using the package manager for your distribution:
 
@@ -112,20 +121,22 @@ sudo apt install -y git
 sudo dnf install -y git
 ```
 
-Clone the repository and run setup:
+Clone the repository under your home directory and run setup:
 
 ```bash
+cd ~
 git clone https://github.com/idorenyinbassey/mobile-pentest-toolkit.git hunt-v2
-cd hunt-v2
+cd ~/hunt-v2
 bash setup.sh
 ```
 
-The installer detects the distribution, installs mapped system
-dependencies, configures Go and Python tooling, and attempts to install
-the supported external tools. Caido CLI and Metasploit are also handled
-by the native Linux setup path. These downloads can be large. Read the
-final setup summary carefully: a completed setup process does not mean
-every optional component installed successfully.
+The installer detects the distribution, reports the mapped system
+dependency commands (see the dry-run note above), configures Go and
+Python tooling, and attempts to install the supported external tools.
+Caido CLI and Metasploit are also handled by the native Linux setup path.
+These downloads can be large. Read the final setup summary carefully:
+a completed setup process does not mean every optional component
+installed successfully.
 
 Launch HUNT V2 from the repository directory:
 
@@ -143,7 +154,8 @@ Add only the exact domains/IPs covered by written authorization, save
 the file, and then use the HUNT menu. Keep the real scope file private;
 it is gitignored and must never be committed.
 
-To update a native Linux checkout later:
+To update this native Linux checkout later, use the same home-directory
+location created above:
 
 ```bash
 cd ~/hunt-v2
@@ -151,6 +163,9 @@ git pull --ff-only origin main
 bash setup.sh
 bash update.sh
 ```
+
+If you cloned the repository somewhere else, replace `~/hunt-v2` with
+that checkout's actual directory.
 
 Run `setup.sh` after changes to dependencies or installation behavior;
 run `update.sh` for ongoing package and tool maintenance. Fedora system
