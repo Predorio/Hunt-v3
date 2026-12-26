@@ -230,7 +230,7 @@ PROOT_UPDATE
     if [ -n "$caido_arch" ]; then
       caido_home="$HOME/.local/caido"
       caido_bin="$HOME/.local/bin"
-      caido_archive="\${TMPDIR:-/tmp}/caido-cli.tar.gz"
+      caido_archive="${TMPDIR:-/tmp}/caido-cli.tar.gz"
       release="$(curl -fsSL https://caido.download/releases/latest)" || release=""
       if [ -n "$release" ]; then
         url="$(printf "%s" "$release" | jq -r --arg arch "$caido_arch" '.links[] | select(.kind=="cli" and .os=="linux" and .arch==$arch) | .link')" || url=""
