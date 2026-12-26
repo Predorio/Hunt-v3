@@ -343,7 +343,7 @@ LOGO
   printf "${C_DIM}       Authorized security testing | Termux + Debian + Kali + Fedora${C_RESET}\n"
   printf "${C_DIM}   +--------------------------------------------------------------------------+\n"
   printf "${C_DIM}   | ${C_YELLOW}OPTIONAL DEBIAN TOOLS${C_DIM}                                                    |\n"
-  printf "${C_DIM}   | Caido and Metasploit run in the Debian environment when installed.      |\n"
+  printf "${C_DIM}   | Run on Linux host or inside Termux Debian environment.                  |\n"
   if [[ ${TERMUX_VERSION+x} == x ]] || [[ "${PREFIX:-}" == "/data/data/com.termux/files/usr" ]]; then
     printf "${C_DIM}   | Enter Debian: ${C_CYAN}deb${C_DIM}                                                        |\n"
   fi
