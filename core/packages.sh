@@ -29,7 +29,7 @@ openssl|openssl-tool|openssl libssl-dev|openssl openssl-devel|openssl
 ffi-xml-dev|libffi libxml2 libxslt|libffi-dev libxml2-dev libxslt1-dev|libffi-devel libxml2-devel libxslt-devel|xml2-config
 net-tools|net-tools|net-tools|net-tools|ifconfig
 perl|perl|perl|perl|perl
-age|age|age||age
+age|age|age|age|age
 fzf|fzf|fzf|fzf|fzf
 ruby|ruby|ruby|ruby|ruby
 sslscan|sslscan|sslscan||sslscan
