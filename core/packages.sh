@@ -33,7 +33,7 @@ age|age|age||age
 fzf|fzf|fzf|fzf|fzf
 ruby|ruby|ruby|ruby|ruby
 sslscan|sslscan|sslscan||sslscan
-hydra|hydra|hydra|hydra|hydra
+hydra||hydra|hydra|hydra
 hydra-build-deps|zlib libcrypt libiconv|zlib1g-dev|zlib-devel libxcrypt-devel|hydra
 java|||java-latest-openjdk-headless|java
 firefox||firefox-esr|firefox|firefox
