@@ -28,13 +28,13 @@ for section in xsstrike sstimap wafw00f corsy; do
 done
 
 # Termux pip command lines must remain byte-for-byte identical.
-grep -Fqx '    pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \\' "$TMP/xsstrike.sh" \
+grep -Fqx '    pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \' "$TMP/xsstrike.sh" \
   && ok "XSStrike Termux pip command unchanged" || bad "XSStrike Termux pip command changed"
-grep -Fqx '    pip install --no-input --break-system-packages -r "$HOME/SSTImap/requirements.txt" \\' "$TMP/sstimap.sh" \
+grep -Fqx '    pip install --no-input --break-system-packages -r "$HOME/SSTImap/requirements.txt" \' "$TMP/sstimap.sh" \
   && ok "SSTImap Termux pip command unchanged" || bad "SSTImap Termux pip command changed"
-grep -Fqx '  pip install --no-input --break-system-packages wafw00f \\' "$TMP/wafw00f.sh" \
+grep -Fqx '  pip install --no-input --break-system-packages wafw00f \' "$TMP/wafw00f.sh" \
   && ok "wafw00f Termux pip command unchanged" || bad "wafw00f Termux pip command changed"
-grep -Fqx '  pip install --no-input --break-system-packages requests \\' "$TMP/corsy.sh" \
+grep -Fqx '  pip install --no-input --break-system-packages requests \' "$TMP/corsy.sh" \
   && ok "Corsy Termux pip command unchanged" || bad "Corsy Termux pip command changed"
 
 CALLS="$TMP/calls"
@@ -42,7 +42,7 @@ export CALLS
 pip() {
   printf 'termux-pip' >> "$CALLS"
   printf ' %s' "$@" >> "$CALLS"
-  printf '\\n' >> "$CALLS"
+  printf '\n' >> "$CALLS"
 }
 checkout_tool() {
   local label="$1" url="$2" dir="$3" entry="$4"
@@ -92,7 +92,7 @@ cat > "$PYENV_PIP" <<'PIP'
 #!/bin/bash
 printf 'venv-pip' >> "$CALLS"
 printf ' %s' "$@" >> "$CALLS"
-printf '\\n' >> "$CALLS"
+printf '\n' >> "$CALLS"
 PIP
 chmod +x "$PYENV_PIP"
 
