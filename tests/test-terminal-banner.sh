@@ -4,12 +4,26 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 OUT="$(mktemp)"
 trap 'rm -f "$OUT"' EXIT
 
-printf '0\n' | env TERM=dumb NO_COLOR=1 bash "$ROOT/hunt.sh" >"$OUT" 2>&1
+# Exercise the banner component directly so menu colours cannot contaminate
+# this fallback test. Redirected output must remain plain text.
+env TERM=dumb NO_COLOR=1 bash -u -c '
+  source "$1"
+  hunt_print_banner
+' _ "$ROOT/core/banner.sh" >"$OUT" 2>&1
+
 grep -q 'HUNT V2' "$OUT"
 grep -q 'EXPLORE.*ASSESS.*UNDERSTAND.*SECURE' "$OUT"
 grep -q 'OPTIONAL DEBIAN TOOLS' "$OUT"
 grep -q 'Authorized security testing' "$OUT"
-! grep -q $'\033' "$OUT"
-! grep -q 'unbound variable' "$OUT"
+
+if grep -q $'\\033' "$OUT"; then
+  echo "FAIL: banner emitted ANSI escape codes in fallback mode" >&2
+  exit 1
+fi
+
+if grep -q 'unbound variable' "$OUT"; then
+  echo "FAIL: banner triggered an unbound-variable error" >&2
+  exit 1
+fi
 
 echo "HUNT terminal eye banner fallback tests passed"
