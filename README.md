@@ -2,7 +2,7 @@
 
 A safety-hardened rebuild of a 10-script pentest/bug-bounty toolkit.
 HUNT V2 supports Termux on Android and native Linux installations on
-Debian, Kali Linux, and Fedora. On native Linux, setup uses the host
+Debian, Kali Linux, and Fedora. On native Linux, setup maps dependencies to the host
 distribution's package manager; on Termux, the main tooling runs natively
 and a Debian proot is provisioned for Caido and other tools that need a
 glibc environment. The original tools and their actual options are
@@ -74,12 +74,12 @@ tests/                -- automated test suite (see below)
 
 ## Supported platforms
 
-| Platform | Installation / package manager | Environment |
+| Platform | Package-manager mapping | Environment |
 |---|---|---|
 | Termux / Android | `setup.sh` uses `pkg` | Main HUNT tooling runs natively in Termux; setup also provisions a Debian proot for Caido and Metasploit. |
-| Debian | `setup.sh` uses `apt-get` | Native host installation; no proot is required. |
-| Kali Linux | `setup.sh` uses `apt` | Native host installation; Kali is detected separately from Debian. |
-| Fedora | `setup.sh` uses `dnf` | Native host installation. |
+| Debian | `apt-get` | Native host installation; no proot is required. |
+| Kali Linux | `apt` | Native host installation; Kali is detected separately from Debian. |
+| Fedora | `dnf` | Native host installation. |
 
 The setup and update scripts recognize these four platforms. Individual
 tools remain subject to upstream support, host architecture, repository
