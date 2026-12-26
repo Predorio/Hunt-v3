@@ -111,6 +111,11 @@ grep -Fq 'uname -m' "$TMP/linux.sh" && grep -Fq '.links[] | select(.kind=="cli" 
 ! grep -Fq '/opt/caido' "$TMP/linux.sh" && ok "Linux Caido avoids /opt" || bad "Linux Caido references /opt"
 grep -Fq 'CAIDO_HOME="$HOME/.local/caido"' "$TMP/linux.sh" && grep -Fq 'CAIDO_BIN="$HOME/.local/bin"' "$TMP/linux.sh" && ok "Caido paths are under ~/.local" || bad "Caido paths incorrect"
 grep -Fq 'FAILED+=("Caido CLI")' "$TMP/linux.sh" && grep -Fq 'FAILED+=("Metasploit")' "$TMP/linux.sh" && ok "Separate Caido and Metasploit failure entries" || bad "Failure entries missing"
+if grep -Eq '(^|[[:space:]])(apt-get|apt|dnf|pkg|proot-distro)[[:space:]]' "$TMP/linux.sh"; then
+ bad "native Linux section invokes a package manager or proot"
+else
+ ok "native Linux section avoids package managers and proot"
+fi
 
 CALLS="$TMP/calls"; WARNINGS="$TMP/warnings"; export CALLS WARNINGS
 uname() { printf '%s\n' "$TEST_ARCH"; }
