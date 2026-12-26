@@ -423,6 +423,7 @@ if [ "${WORDLISTS:-0}" = "1" ]; then
   fi
 fi
 
+if [ "$HUNT_PLATFORM" = termux ]; then
 log "Debian proot"
 # Testing the actual condition (can we log in?) instead of grepping
 # `proot-distro list` output -- that text format differs between the
@@ -487,6 +488,65 @@ fi
 
 exit "$DEBIAN_FAILED"
 ' || FAILED+=("debian provisioning")
+fi
+
+
+log "Caido and Metasploit"
+if [[ "$HUNT_PLATFORM" == debian || "$HUNT_PLATFORM" == kali || "$HUNT_PLATFORM" == fedora ]]; then
+  CAIDO_ARCH=""
+  HOST_ARCH="$(uname -m)"
+  case "$HOST_ARCH" in
+    aarch64|arm64) CAIDO_ARCH="aarch64" ;;
+    x86_64|amd64) CAIDO_ARCH="x86_64" ;;
+    *) warn "Caido CLI is not available for host architecture $HOST_ARCH; skipping Caido." ;;
+  esac
+
+  if [ -n "$CAIDO_ARCH" ]; then
+    CAIDO_HOME="$HOME/.local/caido"
+    CAIDO_BIN="$HOME/.local/bin"
+    CAIDO_ARCHIVE="${TMPDIR:-/tmp}/caido-cli.tar.gz"
+    RELEASE="$(curl -fsSL https://caido.download/releases/latest)" || {
+      warn "Caido release metadata download failed."
+      FAILED+=("Caido CLI")
+      RELEASE=""
+    }
+    if [ -n "$RELEASE" ]; then
+      URL="$(printf "%s" "$RELEASE" | jq -r --arg arch "$CAIDO_ARCH" '.links[] | select(.kind=="cli" and .os=="linux" and .arch==$arch) | .link')"
+      if [ -n "$URL" ] && [ "$URL" != "null" ] \
+        && mkdir -p "$CAIDO_HOME" "$CAIDO_BIN" \
+        && curl -fL "$URL" -o "$CAIDO_ARCHIVE" \
+        && tar -xzf "$CAIDO_ARCHIVE" -C "$CAIDO_HOME" \
+        && [ -f "$CAIDO_HOME/caido-cli" ] \
+        && chmod +x "$CAIDO_HOME/caido-cli" \
+        && ln -sf "$CAIDO_HOME/caido-cli" "$CAIDO_BIN/caido-cli"; then
+        grep -Fq "$CAIDO_BIN" "$HOME/.bashrc" 2>/dev/null \
+          || printf 'export PATH="$PATH:%s"\n' "$CAIDO_BIN" >> "$HOME/.bashrc"
+        export PATH="$PATH:$CAIDO_BIN"
+        log "Caido CLI installed under $CAIDO_HOME."
+      else
+        warn "Caido CLI download, extraction, or installation failed."
+        FAILED+=("Caido CLI")
+      fi
+    fi
+  fi
+
+  # Metasploit Framework -- official Rapid7 installer, run on the host.
+  if command -v msfconsole >/dev/null 2>&1; then
+    log "metasploit already installed, skipping"
+  else
+    MSFINSTALL="${TMPDIR:-/tmp}/msfinstall"
+    if curl -fsSL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o "$MSFINSTALL" \
+      && chmod +x "$MSFINSTALL" \
+      && "$MSFINSTALL" \
+      && command -v msfconsole >/dev/null 2>&1; then
+      log "Metasploit installed successfully."
+    else
+      warn "Metasploit install failed or msfconsole is missing."
+      FAILED+=("Metasploit")
+    fi
+  fi
+fi
+
 
 echo "Checking core dependencies..."
 missing=()
