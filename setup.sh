@@ -264,7 +264,7 @@ log "XSStrike (modules/xsstrike.sh's external dependency)"
 if checkout_tool "XSStrike" https://github.com/s0md3v/XSStrike "$HOME/XSStrike" xsstrike.py; then
   if [ -f "$HOME/XSStrike/requirements.txt" ]; then
     if [ "$HUNT_PLATFORM" = termux ]; then
-      pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \
+    pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \
         || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
     else
       "$PYENV_PIP" install --no-input -r "$HOME/XSStrike/requirements.txt" \
@@ -393,7 +393,7 @@ if command -v wafw00f >/dev/null 2>&1; then
   log "wafw00f already installed, skipping"
 else
   if [ "$HUNT_PLATFORM" = termux ]; then
-    pip install --no-input --break-system-packages wafw00f \
+  pip install --no-input --break-system-packages wafw00f \
       || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
   else
     "$PYENV_PIP" install --no-input wafw00f \
@@ -404,7 +404,7 @@ fi
 log "Corsy (modules/corsy.sh)"
 if checkout_tool "Corsy" https://github.com/s0md3v/Corsy "$HOME/Corsy" corsy.py; then
   if [ "$HUNT_PLATFORM" = termux ]; then
-    pip install --no-input --break-system-packages requests \
+  pip install --no-input --break-system-packages requests \
       || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
   else
     "$PYENV_PIP" install --no-input requests \
