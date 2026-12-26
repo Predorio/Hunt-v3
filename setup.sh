@@ -290,10 +290,10 @@ if checkout_tool "SSTImap" https://github.com/vladko312/SSTImap "$HOME/SSTImap" 
     if [ "$HUNT_PLATFORM" = termux ]; then
     pip install --no-input --break-system-packages -r "$HOME/SSTImap/requirements.txt" \
       || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
-  else
-    "$PYENV_PIP" install --no-input -r "$HOME/SSTImap/requirements.txt" \
-      || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
-  fi
+    else
+      "$PYENV_PIP" install --no-input -r "$HOME/SSTImap/requirements.txt" \
+        || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
+    fi
   fi
 fi
 
