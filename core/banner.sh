@@ -3,12 +3,10 @@
 # Sourced by hunt.sh; does not alter menu navigation or execution behavior.
 
 hunt_print_banner() {
-  local color=0
   local cyan='' blue='' orange='' silver='' dim='' reset='' bold=''
 
   # Keep captured output, dumb terminals, and NO_COLOR environments clean.
   if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; then
-    color=1
     cyan=$'\033[38;5;51m'
     blue=$'\033[38;5;39m'
     orange=$'\033[38;5;208m'
