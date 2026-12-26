@@ -16,7 +16,7 @@ grep -q 'EXPLORE.*ASSESS.*UNDERSTAND.*SECURE' "$OUT"
 grep -q 'OPTIONAL DEBIAN TOOLS' "$OUT"
 grep -q 'Authorized security testing' "$OUT"
 
-if grep -q $'\\033' "$OUT"; then
+if grep -q $'\033' "$OUT"; then
   echo "FAIL: banner emitted ANSI escape codes in fallback mode" >&2
   exit 1
 fi
