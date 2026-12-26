@@ -10,6 +10,7 @@ preserved; what's new is a scope allowlist, an emergency STOP switch,
 encrypted session storage, per-run tracking, evidence scaffolding, and
 gap-fill tools that are recommended (never auto-run) when a primary tool
 comes up short.
+
 > **Authorized use only.** Every module here is an active scanning/attack
 > tool. Use it only against systems you own or are explicitly authorized to
 > test under a program's written scope — the scope allowlist (`config/
