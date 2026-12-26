@@ -12,6 +12,7 @@ source "$ROOT/core/safety.sh"
 source "$ROOT/core/logging.sh"
 source "$ROOT/core/runner.sh"
 source "$ROOT/core/report.sh"
+source "$ROOT/core/banner.sh"
 
 # Keep the menu usable if no optional color theme has been sourced.
 C_MAGENTA="${C_MAGENTA:-$(printf '\033[35m')}"
@@ -331,25 +332,7 @@ ai_menu() {
 }
 
 print_banner() {
-  printf "${C_MAGENTA}${C_BOLD}"
-  cat <<'LOGO'
-  _   _ _   _ _   _ _____
- | | | | | | | \ | |_   _|
- | |_| | | | |  \| | | |
- |  _  | |_| | |\  | | |
- |_| |_|\___/|_| \_| |_|
-LOGO
-  printf "${C_RESET}${C_CYAN}${C_BOLD}                 HUNT TOOLKIT V2${C_RESET}\n"
-  printf "${C_DIM}       Authorized security testing | Termux + Debian + Kali + Fedora${C_RESET}\n"
-  printf "${C_DIM}   +--------------------------------------------------------------------------+\n"
-  printf "${C_DIM}   | ${C_YELLOW}OPTIONAL DEBIAN TOOLS${C_DIM}                                                    |\n"
-  printf "${C_DIM}   | Run on Linux host or inside Termux Debian environment.                  |\n"
-  if [[ ${TERMUX_VERSION+x} == x ]] || [[ "${PREFIX:-}" == "/data/data/com.termux/files/usr" ]]; then
-    printf "${C_DIM}   | Enter Debian: ${C_CYAN}deb${C_DIM}                                                        |\n"
-  fi
-  printf "${C_DIM}   | Launch Caido: ${C_CYAN}caido-cli${C_DIM}  |  Metasploit: ${C_CYAN}msfconsole${C_DIM}                  |\n"
-  printf "${C_DIM}   +--------------------------------------------------------------------------+\n"
-  printf "${C_DIM}   by Idorenyin Bassey -- github.com/idorenyinbassey/Hunt-v2${C_RESET}\n"
+  hunt_print_banner
 }
 
 while true; do
