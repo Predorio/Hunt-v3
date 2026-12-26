@@ -1,5 +1,6 @@
 # Hunt Toolkit V2
 
+![HUNT V2 logo](assets/hunt-v2-logo.png)
 A safety-hardened rebuild of a 10-script pentest/bug-bounty toolkit.
 HUNT V2 supports Termux on Android and native Linux installations on
 Debian, Kali Linux, and Fedora. On native Linux, setup maps dependencies to the host
