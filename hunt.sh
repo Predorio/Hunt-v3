@@ -331,24 +331,23 @@ ai_menu() {
 }
 
 print_banner() {
-  printf "${C_MAGENTA}"
+  printf "\${C_MAGENTA}\${C_BOLD}"
   cat <<'LOGO'
-  █ █  █ █  █  █  ███
-  █ █  █ █  ██ █   █
-  ███  █ █  █ ██   █
-  █ █  █ █  █  █   █
-  █ █  ███  █  █   █
+  _   _ _   _ _   _ _____
+ | | | | | | | \ | |_   _|
+ | |_| | | | |  \| | | |
+ |  _  | |_| | |\  | | |
+ |_| |_|\___/|_| \_| |_|
 LOGO
-  printf "${C_RESET}${C_CYAN}${C_BOLD}            TOOLKIT V2${C_RESET}\n"
-  printf "${C_DIM}   mobile bug bounty / pentest -- Termux + Debian proot${C_RESET}\n"
-  printf "${C_DIM}   +--------------------------------------------------------------------------+${C_RESET}\\n"
-  printf "${C_DIM}   | ${C_YELLOW}EXTERNAL TOOLS (DEBIAN)${C_DIM}                                                  |${C_RESET}\\n"
-  printf "${C_DIM}   | Caido and Metasploit are installed inside Debian by setup.sh.            |${C_RESET}\\n"
-  printf "${C_DIM}   | Enter Debian: ${C_CYAN}deb${C_DIM}                                                        |${C_RESET}\\n"
-  printf "${C_DIM}   | Launch Caido: ${C_CYAN}caido-cli${C_DIM}  |  Metasploit: ${C_CYAN}msfconsole${C_DIM}                  |${C_RESET}\\n"
-  printf "${C_DIM}   | These tools run separately from HUNT V2.                                 |${C_RESET}\\n"
-  printf "${C_DIM}   +--------------------------------------------------------------------------+${C_RESET}\\n"
-  printf "${C_DIM}   by Idorenyin Bassey -- github.com/idorenyinbassey/mobile-pentest-toolkit${C_RESET}\n"
+  printf "\${C_RESET}\${C_CYAN}\${C_BOLD}                 HUNT TOOLKIT V2\${C_RESET}\n"
+  printf "\${C_DIM}       Authorized security testing | Termux + Debian + Kali + Fedora\${C_RESET}\n"
+  printf "\${C_DIM}   +--------------------------------------------------------------------------+\n"
+  printf "\${C_DIM}   | \${C_YELLOW}OPTIONAL DEBIAN TOOLS\${C_DIM}                                                    |\n"
+  printf "\${C_DIM}   | Caido and Metasploit run in the Debian environment when installed.      |\n"
+  printf "\${C_DIM}   | Enter Debian: \${C_CYAN}deb\${C_DIM}                                                        |\n"
+  printf "\${C_DIM}   | Launch Caido: \${C_CYAN}caido-cli\${C_DIM}  |  Metasploit: \${C_CYAN}msfconsole\${C_DIM}                  |\n"
+  printf "\${C_DIM}   +--------------------------------------------------------------------------+\n"
+  printf "\${C_DIM}   by Idorenyin Bassey -- github.com/idorenyinbassey/Hunt-v2\${C_RESET}\n"
 }
 
 while true; do
