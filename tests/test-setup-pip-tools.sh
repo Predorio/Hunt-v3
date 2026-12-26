@@ -46,10 +46,10 @@ pip() {
 }
 checkout_tool() {
   local label="$1" url="$2" dir="$3" entry="$4"
-  /bin/mkdir -p "$dir"
-  /usr/bin/touch "$dir/$entry"
+  mkdir -p "$dir"
+  : > "$dir/$entry"
   case "$label" in
-    XSStrike|SSTImap) /usr/bin/touch "$dir/requirements.txt" ;;
+    XSStrike|SSTImap) : > "$dir/requirements.txt" ;;
   esac
 }
 command_log() {
@@ -89,7 +89,7 @@ PYENV_PIP="$PYENV_DIR/bin/pip"
 mkdir -p "$linux_home" "$PYENV_DIR/bin"
 : > "$linux_home/.bashrc"
 cat > "$PYENV_PIP" <<'PIP'
-#!/bin/bash
+#!/usr/bin/env bash
 printf 'venv-pip' >> "$CALLS"
 printf ' %s' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
