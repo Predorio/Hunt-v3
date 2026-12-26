@@ -24,6 +24,79 @@ grep -Fq 'if proot-distro login debian -- true 2>/dev/null; then' "$TMP/proot.sh
 grep -Fq 'proot-distro install debian || FAILED+=("proot-distro install")' "$TMP/proot.sh" && ok "original proot install command retained" || bad "proot install command changed"
 grep -Fq "proot-distro login debian -- bash -c '" "$TMP/proot.sh" && ok "original provisioning login command retained" || bad "provisioning login command changed"
 
+cat > "$TMP/expected-proot.txt" <<'EXPECTED_PROOT'
+log "Debian proot"
+# Testing the actual condition (can we log in?) instead of grepping
+# \`proot-distro list\` output -- that text format differs between the
+# proot-distro version Termux's pkg ships and newer rewrites, so parsing
+# it is fragile. Also avoids the harmless but noisy "container 'debian'
+# already exists" error on reruns.
+if proot-distro login debian -- true 2>/dev/null; then
+  log "Debian proot already installed, skipping"
+else
+  proot-distro install debian || FAILED+=("proot-distro install")
+fi
+
+log "Provisioning Debian"
+proot-distro login debian -- bash -c '
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get upgrade -y
+apt-get install -y ca-certificates curl wget git jq unzip nmap \
+  python3 python3-pip python3-venv build-essential default-jre-headless \
+  firefox-esr procps net-tools dnsutils gnupg
+mkdir -p /opt/caido /root/hunt
+DEBIAN_FAILED=0
+
+# Caido CLI (arm64). Failures are reported to the outer setup summary.
+RELEASE="$(curl -fsSL https://caido.download/releases/latest)" || {
+  echo "Caido release metadata download failed."
+  DEBIAN_FAILED=1
+  RELEASE=""
+}
+if [ -n "$RELEASE" ]; then
+  URL="$(printf "%s" "$RELEASE" | jq -r ".links[] | select(.kind==\"cli\" and .os==\"linux\" and .arch==\"aarch64\") | .link")"
+  if [ -n "$URL" ] && [ "$URL" != "null" ] \
+    && curl -fL "$URL" -o /tmp/caido.tar.gz \
+    && tar -xzf /tmp/caido.tar.gz -C /opt/caido \
+    && [ -f /opt/caido/caido-cli ]; then
+    chmod +x /opt/caido/caido-cli
+    ln -sf /opt/caido/caido-cli /usr/local/bin/caido-cli
+    echo "--- Caido CLI binary check ---"
+    file /opt/caido/caido-cli 2>&1 || echo "file(1) not available to check binary type"
+    ls -la /opt/caido/
+  else
+    echo "Caido CLI download or extraction failed."
+    DEBIAN_FAILED=1
+  fi
+fi
+
+# Metasploit Framework -- official Rapid7 installer.
+if command -v msfconsole >/dev/null 2>&1; then
+  echo "metasploit already installed, skipping"
+else
+  if curl -fsSL https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb -o /tmp/msfinstall \
+    && chmod +x /tmp/msfinstall \
+    && /tmp/msfinstall \
+    && command -v msfconsole >/dev/null 2>&1; then
+    echo "Metasploit installed successfully."
+  else
+    echo "Metasploit install failed or msfconsole is missing."
+    DEBIAN_FAILED=1
+  fi
+fi
+
+exit "$DEBIAN_FAILED"
+' || FAILED+=("debian provisioning")
+EXPECTED_PROOT
+awk '/^log "Debian proot"$/ { capture=1 } capture { print } /FAILED\\+=\\("debian provisioning"\\)$/ { exit }' "$SETUP" > "$TMP/actual-proot.txt"
+if cmp -s "$TMP/expected-proot.txt" "$TMP/actual-proot.txt"; then
+  ok "Termux proot/provisioning block is byte-for-byte unchanged"
+else
+  bad "Termux proot/provisioning block changed"
+fi
+
 PROOT_CALLS="$TMP/proot-calls"; export PROOT_CALLS
 proot-distro() { printf '%s\n' "$*" >> "$PROOT_CALLS"; [[ "$*" != "login debian -- true" ]]; }
 log() { :; }; warn() { :; }; FAILED=()
