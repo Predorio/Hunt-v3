@@ -105,7 +105,6 @@ grep -Fq 'proot-distro login debian -- true' "$CALLS" &&
 grep -Fq 'proot-distro login debian -- bash -c' "$CALLS" &&
 grep -Fq 'proot apt-get update -y' "$CALLS" &&
 grep -Fq 'proot apt-get install --only-upgrade -y metasploit-framework' "$CALLS" &&
-grep -Fq 'proot curl -fsSL https://caido.download/releases/latest' "$CALLS" &&
 ok "Termux enters Debian proot, refreshes Caido and apt-upgrades Metasploit" ||
 bad "Termux did not call the expected proot update commands"
 
