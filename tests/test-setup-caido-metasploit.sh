@@ -90,7 +90,7 @@ fi
 exit "$DEBIAN_FAILED"
 ' || FAILED+=("debian provisioning")
 EXPECTED_PROOT
-awk '/^log "Debian proot"$/ { capture=1 } capture { print } /FAILED\\+=\\("debian provisioning"\\)$/ { exit }' "$SETUP" > "$TMP/actual-proot.txt"
+awk '/^log "Debian proot"$/ { capture=1 } capture { print } /FAILED\+=\("debian provisioning"\)$/ { exit }' "$SETUP" > "$TMP/actual-proot.txt"
 if cmp -s "$TMP/expected-proot.txt" "$TMP/actual-proot.txt"; then
   ok "Termux proot/provisioning block is byte-for-byte unchanged"
 else
