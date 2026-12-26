@@ -11,10 +11,11 @@ env TERM=dumb NO_COLOR=1 bash -u -c '
   hunt_print_banner
 ' _ "$ROOT/core/banner.sh" >"$OUT" 2>&1
 
-grep -q 'HUNT V2' "$OUT"
-grep -q 'EXPLORE.*ASSESS.*UNDERSTAND.*SECURE' "$OUT"
+grep -q 'HUNT TOOLKIT V2' "$OUT"
 grep -q 'OPTIONAL DEBIAN TOOLS' "$OUT"
 grep -q 'Authorized security testing' "$OUT"
+grep -q 'Termux + Debian + Kali + Fedora' "$OUT"
+grep -q '_   _ _   _ _   _ _____' "$OUT"
 
 # The fallback is deliberately ASCII-only for legacy consoles and log readers.
 if LC_ALL=C grep -q '[^ -~]' "$OUT"; then
@@ -32,4 +33,4 @@ if grep -q 'unbound variable' "$OUT"; then
   exit 1
 fi
 
-echo "HUNT terminal eye banner fallback tests passed"
+echo "HUNT terminal wordmark fallback tests passed"
