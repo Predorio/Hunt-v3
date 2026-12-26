@@ -143,7 +143,7 @@ run_case() {
  mkdir -p "$home" "$tmpdir" "$bindir"; : > "$home/.bashrc"; : > "$CALLS"; : > "$WARNINGS"
  export TEST_ARCH="$arch" HOME="$home" TMPDIR="$tmpdir" MSF_TEST_BIN="$bindir"
  export MSF_MARKER="$TMP/msf-$label"
- PATH="$bindir:$PATH" HUNT_PLATFORM=debian source "$TMP/linux.sh"
+ PATH="$bindir:/usr/bin:/bin" HUNT_PLATFORM=debian source "$TMP/linux.sh"
  case "$arch" in
   aarch64|arm64) grep -Fq 'jq arch=aarch64 ' "$CALLS" && ok "$label selects aarch64 metadata" || bad "$label architecture filter wrong" ;;
   x86_64|amd64) grep -Fq 'jq arch=x86_64 ' "$CALLS" && ok "$label selects x86_64 metadata" || bad "$label architecture filter wrong" ;;
