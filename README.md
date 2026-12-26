@@ -1,13 +1,102 @@
 # Hunt Toolkit V2
 
-A safety-hardened rebuild of a 10-script mobile pentest/bug-bounty toolkit.
-Active tooling (recon, scanning, sqlmap, hydra, john, etc.) runs natively
-in Termux, no root required; a Debian proot runs alongside it specifically
-for Caido and anything else that needs a fuller glibc environment. The
-original tools and their actual options are preserved; what's new is a
-scope allowlist, an emergency STOP switch, encrypted session storage,
-per-run tracking, evidence scaffolding, and a set of gap-fill tools that
-get recommended (never auto-run) when a primary tool comes up short.
+A safety-hardened rebuild of a 10-script pentest/bug-bounty toolkit.
+HUNT V2 supports Termux on Android and native Linux installations on
+Debian, Kali Linux, and Fedora. On native Linux, setup uses the host
+distribution's package manager; on Termux, the main tooling runs natively
+and a Debian proot is provisioned for Caido and other tools that need a
+glibc environment. The original tools and their actual options are
+preserved; what's new is a scope allowlist, an emergency STOP switch,
+encrypted session storage, per-run tracking, evidence scaffolding, and
+gap-fill tools that are recommended (never auto-run) when a primary tool
+comes up short.
+
+## Supported platforms
+
+| Platform | Installation / package manager | Environment |
+|---|---|---|
+| Termux / Android | `setup.sh` uses `pkg` | Main HUNT tooling runs natively in Termux; setup also provisions a Debian proot for Caido and Metasploit. |
+| Debian | `setup.sh` uses `apt-get` | Native host installation; no proot is required. |
+| Kali Linux | `setup.sh` uses `apt` | Native host installation; Kali is detected separately from Debian. |
+| Fedora | `setup.sh` uses `dnf` | Native host installation. |
+
+The setup and update scripts recognize these four platforms. Individual
+tools remain subject to upstream support, host architecture, repository
+availability, and their own runtime dependencies. Some tools are optional
+or may fail to install on a particular release; review the setup summary
+and verify a tool is present before relying on it. Native Linux setup
+uses a HUNT-managed Python virtual environment rather than disabling
+distribution Python package protections.
+
+## Quick start: native Linux (Debian / Kali / Fedora)
+
+Use this path on a native Debian, Kali Linux, or Fedora installation.
+Do not run the Termux `pkg` commands or create a Debian proot on these
+systems. You need Git, internet access, sufficient free storage, and
+permission to install system packages. `setup.sh` uses `sudo` for package
+operations when it is not already running as root.
+
+Install Git using the package manager for your distribution:
+
+```bash
+# Debian
+sudo apt-get update
+sudo apt-get install -y git
+
+# Kali Linux
+sudo apt update
+sudo apt install -y git
+
+# Fedora
+sudo dnf install -y git
+```
+
+Clone the repository and run setup:
+
+```bash
+git clone https://github.com/idorenyinbassey/mobile-pentest-toolkit.git hunt-v2
+cd hunt-v2
+bash setup.sh
+```
+
+The installer detects the distribution, installs mapped system
+dependencies, configures Go and Python tooling, and attempts to install
+the supported external tools. Caido CLI and Metasploit are also handled
+by the native Linux setup path. These downloads can be large. Read the
+final setup summary carefully: a completed setup process does not mean
+every optional component installed successfully.
+
+Launch HUNT V2 from the repository directory:
+
+```bash
+bash hunt.sh
+```
+
+Before any active testing, configure the authorized scope:
+
+```bash
+nano config/scope.txt
+```
+
+Add only the exact domains/IPs covered by written authorization, save
+the file, and then use the HUNT menu. Keep the real scope file private;
+it is gitignored and must never be committed.
+
+To update a native Linux checkout later:
+
+```bash
+cd ~/hunt-v2
+git pull --ff-only origin main
+bash setup.sh
+bash update.sh
+```
+
+Run `setup.sh` after changes to dependencies or installation behavior;
+run `update.sh` for ongoing package and tool maintenance. Fedora system
+packages are updated with `dnf`, while Debian and Kali use their respective
+APT commands.
+
+## Quick start: Termux / Android
 
 > **Authorized use only.** Every module here is an active scanning/attack
 > tool. Use it only against systems you own or are explicitly authorized to
@@ -71,10 +160,10 @@ tests/                -- automated test suite (see below)
 
 ## Quick start (Termux / Android)
 
-This is the clean first-time installation path. Run the commands in
-**Termux**, not inside Debian. You need a working internet connection and
-enough free storage; setup installs a substantial set of tools, and the
-Debian/Metasploit downloads can be large.
+This installation path is for **Termux on Android**. Run the commands
+in Termux, not inside the Debian proot. You need a working internet
+connection and enough free storage; setup installs a substantial set of
+tools, and the Debian/Metasploit downloads can be large.
 
 ### 1. Clone the repository
 
@@ -134,7 +223,7 @@ bash hunt.sh
 This opens the interactive HUNT V2 menu. Launch it again with
 `bash hunt.sh` whenever you return to Termux. The main recon and scanning
 modules run in Termux; Caido and Metasploit are separate tools inside
-Debian (see the Debian section below).
+the Debian proot (see the Termux Debian proot section below).
 
 ### 4. Configure the authorized scope before testing
 
@@ -399,7 +488,7 @@ the old cookie is still valid.
 #### Limitations and risks
 
 - **Credentials are sensitive.** Enter them only into your trusted local
-  Termux session. Do not paste passwords, cookies, authorization
+  shell session. Do not paste passwords, cookies, authorization
   headers, or decrypted session contents into chat, screenshots, issue
   reports, or shell history.
 - **A cookie is a bearer credential.** Anyone who obtains a valid session
@@ -482,8 +571,9 @@ If `tmux` isn't installed, option 1 just warns you and tells you which
 directory to `cd` into manually (`targets/<label>`) — everything still
 works, you just lose the keep-alive-through-backgrounding benefit above.
 
-## Debian proot (Caido and other GUI/heavier tooling)
+## Termux Debian proot (Caido and other GUI/heavier tooling)
 
+This section applies only to the **Termux / Android** installation.
 `setup.sh` provisions a Debian container via `proot-distro` alongside
 the native Termux tooling — not a replacement for it. Everything in
 "Using it" above (recon, scan, sqlmap, etc.) runs natively in Termux;
@@ -566,7 +656,8 @@ yourself: `amass`, `naabu`, `whatweb`/`nikto`, `testssl.sh`/`sslscan`,
 
 By default `recon.sh`'s nuclei step runs with a fixed `-severity
 medium,high,critical` filter, same as always. If `fzf` is installed
-(`pkg install fzf`) and you're at a real interactive terminal, it now
+(`pkg install fzf` on Termux, `sudo apt install fzf` on Debian/Kali,
+or `sudo dnf install fzf` on Fedora) and you're at a real interactive terminal, it now
 offers an fzf picker instead: multi-select category subdirectories
 (`cves`, `exposures`, `misconfiguration`, `default-logins`, etc.) from
 your `nuclei-templates` clone and it runs `-t <dir>` for each one you
@@ -603,8 +694,9 @@ works fine too.
 ```bash
 bash update.sh
 ```
-One pass across everything: pkg/apt upgrade, your original `~/update.sh`
-if you still keep one (`HUNT_ORIGINAL_UPDATE` to point elsewhere), a
+One pass across everything: the platform package-manager upgrade
+(`pkg` on Termux, `apt` on Debian/Kali, or `dnf` on Fedora), your
+original `~/update.sh` if you still keep one (`HUNT_ORIGINAL_UPDATE` to point elsewhere), a
 reinstall of the Go-based recon tools, nuclei's templates, any git-cloned
 tools listed in `config/update-targets.txt` (uncomment/add what you
 actually cloned), and the wpscan gem. Each step is independent — one
