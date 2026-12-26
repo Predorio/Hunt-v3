@@ -11,6 +11,9 @@ encrypted session storage, per-run tracking, evidence scaffolding, and
 gap-fill tools that are recommended (never auto-run) when a primary tool
 comes up short.
 
+HUNT V2 also includes HUNT AI, an AI-powered findings assistant with chat
+and a gated agent, as a first-class part of the toolkit.
+
 > **Authorized use only.** Every module here is an active scanning/attack
 > tool. Use it only against systems you own or are explicitly authorized to
 > test under a program's written scope — the scope allowlist (`config/
@@ -44,6 +47,7 @@ core/
   report.sh       -- report.md / findings.csv / evidence-index.csv scaffolding
   recommend.sh    -- "try this instead/also" messaging (never auto-chains)
   nuclei_picker.sh -- optional fzf picker for nuclei's template categories (see below)
+ai/               -- HUNT AI findings chat and gated agent (see below)
 modules/
   recon.sh        -- subfinder, assetfinder, dnsx, httpx, gau, katana, gf, nuclei
   scan.sh         -- nmap, ffuf, arjun
@@ -125,7 +129,7 @@ Clone the repository under your home directory and run setup:
 
 ```bash
 cd ~
-git clone https://github.com/idorenyinbassey/mobile-pentest-toolkit.git hunt-v2
+git clone https://github.com/idorenyinbassey/Hunt-v2.git hunt-v2
 cd ~/hunt-v2
 bash setup.sh
 ```
@@ -192,7 +196,7 @@ Clone HUNT V2 and enter its directory:
 
 ```bash
 cd ~
-git clone https://github.com/idorenyinbassey/mobile-pentest-toolkit.git hunt-v2
+git clone https://github.com/idorenyinbassey/Hunt-v2.git hunt-v2
 cd ~/hunt-v2
 ```
 
@@ -819,7 +823,7 @@ keeping, the path moved from `~/hunt/targets/<label>/` to
 ## Credit
 
 Built by Idorenyin Bassey.
-[github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/mobile-pentest-toolkit)
+[github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/Hunt-v2)
 
 
 ## HUNT AI
