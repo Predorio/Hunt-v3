@@ -166,6 +166,8 @@ section_caido_metasploit() {
     proot_update_script="$(cat <<'PROOT_UPDATE'
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
+CAIDO_FAILED=0
+MSF_FAILED=0
 
 if command -v caido-cli >/dev/null 2>&1; then
   CAIDO_HOME="/opt/caido"
@@ -183,21 +185,24 @@ if command -v caido-cli >/dev/null 2>&1; then
       echo "Caido CLI updated under $CAIDO_HOME."
     else
       echo "Caido CLI update failed." >&2
-      exit 1
+      CAIDO_FAILED=1
     fi
   else
     echo "Caido release metadata is empty or unavailable." >&2
-    exit 1
+    CAIDO_FAILED=1
   fi
 else
   echo "Caido CLI not installed in Debian proot -- skipping."
 fi
 
 if command -v msfconsole >/dev/null 2>&1; then
-  apt-get update -y && apt-get install --only-upgrade -y metasploit-framework
+  if ! apt-get update -y || ! apt-get install --only-upgrade -y metasploit-framework; then
+    MSF_FAILED=1
+  fi
 else
   echo "Metasploit not installed in Debian proot -- skipping."
 fi
+if (( CAIDO_FAILED || MSF_FAILED )); then exit 1; fi
 PROOT_UPDATE
 )"
     proot-distro login debian -- bash -c "$proot_update_script"
@@ -213,7 +218,7 @@ PROOT_UPDATE
   esac
 
   if command -v caido-cli >/dev/null 2>&1; then
-    local caido_arch="" host_arch caido_home caido_bin caido_archive release url
+    local caido_arch="" host_arch caido_home caido_bin caido_archive release url update_failed=0
     host_arch="$(uname -m)"
     case "$host_arch" in
       aarch64|arm64) caido_arch="aarch64" ;;
@@ -241,11 +246,11 @@ PROOT_UPDATE
           echo "Caido CLI updated under $caido_home."
         else
           echo "Caido CLI download, extraction, or update failed." >&2
-          return 1
+          update_failed=1
         fi
       else
         echo "Caido release metadata is empty or unavailable." >&2
-        return 1
+        update_failed=1
       fi
     fi
   else
@@ -256,19 +261,20 @@ PROOT_UPDATE
     case "$platform" in
       debian)
         hunt_update_privileged apt-get update -y &&
-          hunt_update_privileged apt-get install --only-upgrade -y metasploit-framework
+          hunt_update_privileged apt-get install --only-upgrade -y metasploit-framework || update_failed=1
         ;;
       kali)
         hunt_update_privileged apt update -y &&
-          hunt_update_privileged apt install --only-upgrade -y metasploit-framework
+          hunt_update_privileged apt install --only-upgrade -y metasploit-framework || update_failed=1
         ;;
       fedora)
-        hunt_update_privileged dnf upgrade --refresh -y metasploit-framework
+        hunt_update_privileged dnf upgrade --refresh -y metasploit-framework || update_failed=1
         ;;
     esac
   else
     echo "Metasploit not installed -- skipping."
   fi
+  return "$update_failed"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
