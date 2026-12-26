@@ -63,7 +63,7 @@ cat > "$TMP/expected-termux-wrapper.txt" <<'EXPECTED'
 #!/data/data/com.termux/files/usr/bin/bash
 exec perl "$HOME/nikto/program/nikto.pl" "$@"
 EXPECTED
-sed -n '/^#!/data\/data\/com.termux\/files\/usr\/bin\/bash$/,/^NIKTOWRAP$/p' "$TMP/nikto.sh" | sed '$d' > "$TMP/actual-termux-wrapper.txt"
+sed -n '\|^#!/data/data/com.termux/files/usr/bin/bash$|,/^NIKTOWRAP$/p' "$TMP/nikto.sh" | sed '$d' > "$TMP/actual-termux-wrapper.txt"
 if cmp -s "$TMP/expected-termux-wrapper.txt" "$TMP/actual-termux-wrapper.txt"; then ok "Termux Nikto wrapper contents are unchanged"; else bad "Termux Nikto wrapper changed"; fi
 cat > "$TMP/run-nikto.sh" <<'RUN'
 log() { :; }; warn() { :; }
