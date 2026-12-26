@@ -344,7 +344,9 @@ LOGO
   printf "${C_DIM}   +--------------------------------------------------------------------------+\n"
   printf "${C_DIM}   | ${C_YELLOW}OPTIONAL DEBIAN TOOLS${C_DIM}                                                    |\n"
   printf "${C_DIM}   | Caido and Metasploit run in the Debian environment when installed.      |\n"
-  printf "${C_DIM}   | Enter Debian: ${C_CYAN}deb${C_DIM}                                                        |\n"
+  if [[ ${TERMUX_VERSION+x} == x ]] || [[ "${PREFIX:-}" == "/data/data/com.termux/files/usr" ]]; then
+    printf "${C_DIM}   | Enter Debian: ${C_CYAN}deb${C_DIM}                                                        |\n"
+  fi
   printf "${C_DIM}   | Launch Caido: ${C_CYAN}caido-cli${C_DIM}  |  Metasploit: ${C_CYAN}msfconsole${C_DIM}                  |\n"
   printf "${C_DIM}   +--------------------------------------------------------------------------+\n"
   printf "${C_DIM}   by Idorenyin Bassey -- github.com/idorenyinbassey/Hunt-v2${C_RESET}\n"
