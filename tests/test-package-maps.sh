@@ -30,6 +30,7 @@ check debian dns-tools apt-get dnsutils
 check fedora git dnf git
 check fedora python dnf "python3 python3-pip"
 check fedora dns-tools dnf bind-utils
+check fedora age dnf age
 check fedora openssh-client dnf openssh-clients
 hunt_command_exists() { [[ "$1" == dig ]]; }
 HUNT_PLATFORM=debian; : > "$CALL_FILE"; out="$(hunt_install_capability dns-tools)"
