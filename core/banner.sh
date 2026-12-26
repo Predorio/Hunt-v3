@@ -30,7 +30,11 @@ hunt_print_banner() {
 EYE
   printf '%s' "$reset"
   printf '       %s%sHUNT%s %sV2%s\n' "$silver" "$bold" "$reset" "$blue" "$bold"
-  printf '       %sEXPLORE  •  ASSESS  •  UNDERSTAND  •  SECURE%s\n' "$dim" "$reset"
+  local tagline_sep=' | '
+  if [[ -n "$reset" ]]; then
+    tagline_sep=' • '
+  fi
+  printf '       %sEXPLORE%sASSESS%sUNDERSTAND%sSECURE%s\\n' "$dim" "$tagline_sep" "$tagline_sep" "$tagline_sep" "$reset"
   printf '       %s%sAuthorized security testing | Termux + Debian + Kali + Fedora%s\n' "$cyan" "$reset"
   printf '       %s+--------------------------------------------------------------------------+%s\n' "$dim" "$reset"
   printf '       %s| %sOPTIONAL DEBIAN TOOLS%s                                                    |%s\n' "$dim" "$orange" "$dim" "$reset"
