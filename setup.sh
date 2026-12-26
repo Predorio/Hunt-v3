@@ -221,16 +221,27 @@ log "gf patterns"
 log "Nuclei templates"
 nuclei -update-templates 2>/dev/null || true
 
-log "Hydra (source build -- not packaged for Termux)"
-if command -v hydra >/dev/null 2>&1; then
-  log "hydra already installed, skipping build"
+log "Hydra"
+if [ "$HUNT_PLATFORM" = termux ]; then
+  # Keep the established Termux source build and package list unchanged.
+  if command -v hydra >/dev/null 2>&1; then
+    log "hydra already installed, skipping build"
+  else
+    pkg install -y zlib libcrypt libiconv || FAILED+=("hydra deps")
+    if checkout_tool "hydra" https://github.com/vanhauser-thc/thc-hydra "$HOME/thc-hydra" configure; then
+      ( cd "$HOME/thc-hydra" && ./configure --prefix="$PREFIX" && make -j2 && make install ) \
+        || { warn "hydra build failed -- check $HOME/thc-hydra build output above"; FAILED+=("hydra build"); }
+    fi
+  fi
 else
-  pkg install -y zlib libcrypt libiconv || FAILED+=("hydra deps")
-  if checkout_tool "hydra" https://github.com/vanhauser-thc/thc-hydra "$HOME/thc-hydra" configure; then
-    # --prefix is the actual fix: plain ./configure defaults to /usr/local,
-    # which Termux can't write to. $PREFIX is Termux's writable install path.
-    ( cd "$HOME/thc-hydra" && ./configure --prefix="$PREFIX" && make -j2 && make install ) \
-      || { warn "hydra build failed -- check $HOME/thc-hydra build output above"; FAILED+=("hydra build"); }
+  if hunt_install_capability hydra && command -v hydra >/dev/null 2>&1; then
+    log "hydra package installed, skipping source build"
+  else
+    hunt_install_capability hydra-build-deps || FAILED+=("hydra deps")
+    if checkout_tool "hydra" https://github.com/vanhauser-thc/thc-hydra "$HOME/thc-hydra" configure; then
+      ( cd "$HOME/thc-hydra" && ./configure && make -j2 && make install ) \
+        || { warn "hydra build failed -- check $HOME/thc-hydra build output above"; FAILED+=("hydra build"); }
+    fi
   fi
 fi
 
