@@ -505,13 +505,13 @@ if [[ "$HUNT_PLATFORM" == debian || "$HUNT_PLATFORM" == kali || "$HUNT_PLATFORM"
     CAIDO_HOME="$HOME/.local/caido"
     CAIDO_BIN="$HOME/.local/bin"
     CAIDO_ARCHIVE="${TMPDIR:-/tmp}/caido-cli.tar.gz"
-    RELEASE="$(curl -fsSL https://caido.download/releases/latest)" || {
-      warn "Caido release metadata download failed."
-      FAILED+=("Caido CLI")
+    if ! RELEASE="$(curl -fsSL https://caido.download/releases/latest)"; then
       RELEASE=""
-    }
+    fi
     if [ -n "$RELEASE" ]; then
-      URL="$(printf "%s" "$RELEASE" | jq -r --arg arch "$CAIDO_ARCH" '.links[] | select(.kind=="cli" and .os=="linux" and .arch==$arch) | .link')"
+      if ! URL="$(printf "%s" "$RELEASE" | jq -r --arg arch "$CAIDO_ARCH" '.links[] | select(.kind=="cli" and .os=="linux" and .arch==$arch) | .link')"; then
+        URL=""
+      fi
       if [ -n "$URL" ] && [ "$URL" != "null" ] \
         && mkdir -p "$CAIDO_HOME" "$CAIDO_BIN" \
         && curl -fL "$URL" -o "$CAIDO_ARCHIVE" \
@@ -527,6 +527,9 @@ if [[ "$HUNT_PLATFORM" == debian || "$HUNT_PLATFORM" == kali || "$HUNT_PLATFORM"
         warn "Caido CLI download, extraction, or installation failed."
         FAILED+=("Caido CLI")
       fi
+    else
+      warn "Caido release metadata is empty or unavailable."
+      FAILED+=("Caido CLI")
     fi
   fi
 
