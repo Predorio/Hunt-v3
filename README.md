@@ -10,6 +10,66 @@ preserved; what's new is a scope allowlist, an emergency STOP switch,
 encrypted session storage, per-run tracking, evidence scaffolding, and
 gap-fill tools that are recommended (never auto-run) when a primary tool
 comes up short.
+> **Authorized use only.** Every module here is an active scanning/attack
+> tool. Use it only against systems you own or are explicitly authorized to
+> test under a program's written scope — the scope allowlist (`config/
+> scope.txt`, gitignored, never committed) and STOP switch exist to make
+> that boundary hard to cross by accident, not to make unauthorized use
+> safe. You are responsible for how you use this. The author provides no
+> warranty and accepts no liability for misuse — see `LICENSE`.
+
+## Project policies
+
+- [Disclaimer](DISCLAIMER.md) — authorized-use requirements, responsibilities, warranty, and liability.
+- [Contributing](CONTRIBUTING.md) — guidelines for issues, pull requests, code quality, testing, and responsible security reporting.
+
+## Layout
+
+```
+hunt.sh, setup.sh, update.sh         -- entry points
+config/
+  scope.txt                         -- the allowlist everything checks against (gitignored --
+                                        setup.sh creates it from scope.txt.example on first run)
+  scope.txt.example                 -- committed template; never put real scope in the real one
+  settings.conf                     -- rate ceilings, SQLI/brute-force on-off switches
+  update-targets.txt                -- git-cloned tools for update.sh to pull
+core/
+  common.sh       -- shared helpers, label validation
+  scope.sh        -- allowlist checker (host/wildcard matching)
+  safety.sh       -- STOP switch, active-operation confirmation gate
+  logging.sh      -- per-run logging with secret redaction
+  session.sh      -- age-encrypted session/cookie storage
+  runner.sh       -- per-run directories, stage success/failure tracking
+  report.sh       -- report.md / findings.csv / evidence-index.csv scaffolding
+  recommend.sh    -- "try this instead/also" messaging (never auto-chains)
+  nuclei_picker.sh -- optional fzf picker for nuclei's template categories (see below)
+modules/
+  recon.sh        -- subfinder, assetfinder, dnsx, httpx, gau, katana, gf, nuclei
+  scan.sh         -- nmap, ffuf, arjun
+  auth.sh         -- login flow -> encrypted session store
+  sqlmap.sh       -- SQL injection (disabled by default)
+  brute.sh        -- Hydra credential testing (disabled by default)
+  crack.sh        -- John/Hashcat offline hash cracking
+  xsstrike.sh     -- XSStrike XSS testing
+  wpscan.sh       -- WordPress vulnerability scanning
+  curl-tools.sh   -- ad-hoc scope-gated HTTP requests, logged as evidence
+  amass.sh        -- subdomain enum fallback for recon.sh
+  naabu.sh        -- port-scan fallback for scan.sh
+  fingerprint.sh  -- whatweb/nikto, deeper fingerprinting follow-up
+  tls.sh          -- testssl.sh/sslscan, TLS config check
+  dalfox.sh       -- XSS second opinion / fallback for xsstrike.sh
+  wafw00f.sh      -- WAF identification
+  corsy.sh        -- CORS misconfiguration check
+  commix.sh       -- OS command injection (disabled-by-default-equivalent: gated, not a sqlmap substitute)
+  sstimap.sh      -- SSTI (template injection) detection, via SSTImap (NOT the abandoned, Python-2-only tplmap); detection only, no --os-shell/-i automation
+targets/<label>/      -- per-target working files (recon output, loot, etc.)
+runs/<label>/<run-id>/<stage>/   -- per-run isolated output + success/failure status
+private/sessions/     -- age-encrypted cookies/tokens (never plaintext)
+reports/<label>/      -- report.md, findings.csv, evidence-index.csv
+logs/                 -- update.sh run logs
+tests/                -- automated test suite (see below)
+```
+
 
 ## Supported platforms
 
@@ -97,68 +157,6 @@ packages are updated with `dnf`, while Debian and Kali use their respective
 APT commands.
 
 ## Quick start: Termux / Android
-
-> **Authorized use only.** Every module here is an active scanning/attack
-> tool. Use it only against systems you own or are explicitly authorized to
-> test under a program's written scope — the scope allowlist (`config/
-> scope.txt`, gitignored, never committed) and STOP switch exist to make
-> that boundary hard to cross by accident, not to make unauthorized use
-> safe. You are responsible for how you use this. The author provides no
-> warranty and accepts no liability for misuse — see `LICENSE`.
-
-## Project policies
-
-- [Disclaimer](DISCLAIMER.md) — authorized-use requirements, responsibilities, warranty, and liability.
-- [Contributing](CONTRIBUTING.md) — guidelines for issues, pull requests, code quality, testing, and responsible security reporting.
-
-## Layout
-
-```
-hunt.sh, setup.sh, update.sh         -- entry points
-config/
-  scope.txt                         -- the allowlist everything checks against (gitignored --
-                                        setup.sh creates it from scope.txt.example on first run)
-  scope.txt.example                 -- committed template; never put real scope in the real one
-  settings.conf                     -- rate ceilings, SQLI/brute-force on-off switches
-  update-targets.txt                -- git-cloned tools for update.sh to pull
-core/
-  common.sh       -- shared helpers, label validation
-  scope.sh        -- allowlist checker (host/wildcard matching)
-  safety.sh       -- STOP switch, active-operation confirmation gate
-  logging.sh      -- per-run logging with secret redaction
-  session.sh      -- age-encrypted session/cookie storage
-  runner.sh       -- per-run directories, stage success/failure tracking
-  report.sh       -- report.md / findings.csv / evidence-index.csv scaffolding
-  recommend.sh    -- "try this instead/also" messaging (never auto-chains)
-  nuclei_picker.sh -- optional fzf picker for nuclei's template categories (see below)
-modules/
-  recon.sh        -- subfinder, assetfinder, dnsx, httpx, gau, katana, gf, nuclei
-  scan.sh         -- nmap, ffuf, arjun
-  auth.sh         -- login flow -> encrypted session store
-  sqlmap.sh       -- SQL injection (disabled by default)
-  brute.sh        -- Hydra credential testing (disabled by default)
-  crack.sh        -- John/Hashcat offline hash cracking
-  xsstrike.sh     -- XSStrike XSS testing
-  wpscan.sh       -- WordPress vulnerability scanning
-  curl-tools.sh   -- ad-hoc scope-gated HTTP requests, logged as evidence
-  amass.sh        -- subdomain enum fallback for recon.sh
-  naabu.sh        -- port-scan fallback for scan.sh
-  fingerprint.sh  -- whatweb/nikto, deeper fingerprinting follow-up
-  tls.sh          -- testssl.sh/sslscan, TLS config check
-  dalfox.sh       -- XSS second opinion / fallback for xsstrike.sh
-  wafw00f.sh      -- WAF identification
-  corsy.sh        -- CORS misconfiguration check
-  commix.sh       -- OS command injection (disabled-by-default-equivalent: gated, not a sqlmap substitute)
-  sstimap.sh      -- SSTI (template injection) detection, via SSTImap (NOT the abandoned, Python-2-only tplmap); detection only, no --os-shell/-i automation
-targets/<label>/      -- per-target working files (recon output, loot, etc.)
-runs/<label>/<run-id>/<stage>/   -- per-run isolated output + success/failure status
-private/sessions/     -- age-encrypted cookies/tokens (never plaintext)
-reports/<label>/      -- report.md, findings.csv, evidence-index.csv
-logs/                 -- update.sh run logs
-tests/                -- automated test suite (see below)
-```
-
-## Quick start (Termux / Android)
 
 This installation path is for **Termux on Android**. Run the commands
 in Termux, not inside the Debian proot. You need a working internet
@@ -657,7 +655,8 @@ yourself: `amass`, `naabu`, `whatweb`/`nikto`, `testssl.sh`/`sslscan`,
 By default `recon.sh`'s nuclei step runs with a fixed `-severity
 medium,high,critical` filter, same as always. If `fzf` is installed
 (`pkg install fzf` on Termux, `sudo apt install fzf` on Debian/Kali,
-or `sudo dnf install fzf` on Fedora) and you're at a real interactive terminal, it now
+or `sudo dnf install fzf` on Fedora) and you're at a real interactive
+terminal, it now
 offers an fzf picker instead: multi-select category subdirectories
 (`cves`, `exposures`, `misconfiguration`, `default-logins`, etc.) from
 your `nuclei-templates` clone and it runs `-t <dir>` for each one you
@@ -696,7 +695,8 @@ bash update.sh
 ```
 One pass across everything: the platform package-manager upgrade
 (`pkg` on Termux, `apt` on Debian/Kali, or `dnf` on Fedora), your
-original `~/update.sh` if you still keep one (`HUNT_ORIGINAL_UPDATE` to point elsewhere), a
+original `~/update.sh` if you still keep one
+(`HUNT_ORIGINAL_UPDATE` to point elsewhere), a
 reinstall of the Go-based recon tools, nuclei's templates, any git-cloned
 tools listed in `config/update-targets.txt` (uncomment/add what you
 actually cloned), and the wpscan gem. Each step is independent — one
