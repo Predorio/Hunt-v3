@@ -10,6 +10,25 @@ ok() { echo "PASS: $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $1" >&2; fail=$((fail + 1)); }
 extract() { awk -v start="$1" -v end="$2" '$0 == start { capture=1 } $0 == end { exit } capture { print }' "$SETUP" > "$3"; }
 
+source "$ROOT/core/packages.sh"
+for platform in debian kali fedora; do
+  if [[ "${HUNT_PACKAGE_MAP[$platform|hydra]-}" == hydra && "${HUNT_CHECK_COMMAND[hydra]-}" == hydra ]]; then
+    ok "$platform maps native Hydra package and command check"
+  else
+    bad "$platform Hydra package map missing or incorrect"
+  fi
+done
+if [[ -z "${HUNT_PACKAGE_MAP[termux|hydra]-}" ]]; then
+  ok "Termux has no native Hydra package mapping"
+else
+  bad "Termux unexpectedly maps a Hydra package"
+fi
+if [[ "${HUNT_CHECK_COMMAND[hydra-build-deps]-}" == hydra ]]; then
+  ok "hydra-build-deps retains the existing hydra check-command"
+else
+  bad "hydra-build-deps check-command changed"
+fi
+
 extract 'log "Hydra"' 'log "John the Ripper (source build -- not packaged for Termux)"' "$TMP/hydra.sh"
 if grep -Fqx '    pkg install -y zlib libcrypt libiconv || FAILED+=("hydra deps")' "$TMP/hydra.sh"; then
   ok "Termux Hydra dependency command remains unchanged"
