@@ -48,6 +48,7 @@ run_test test-setup-small-fixes.sh
 run_test test-setup-hydra.sh
 run_test test-setup-caido-metasploit.sh
 run_test test-update-platform.sh
+run_test test-update-caido-metasploit.sh
 run_test test-auth-hardening.sh
 run_test test-request-budget.sh
 run_test test-persistent-budget.sh
