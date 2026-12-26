@@ -34,7 +34,7 @@ EYE
   if [[ -n "$reset" ]]; then
     tagline_sep=' • '
   fi
-  printf '       %sEXPLORE%sASSESS%sUNDERSTAND%sSECURE%s\\n' "$dim" "$tagline_sep" "$tagline_sep" "$tagline_sep" "$reset"
+  printf '       %sEXPLORE%sASSESS%sUNDERSTAND%sSECURE%s\n' "$dim" "$tagline_sep" "$tagline_sep" "$tagline_sep" "$reset"
   printf '       %s%sAuthorized security testing | Termux + Debian + Kali + Fedora%s\n' "$cyan" "$reset"
   printf '       %s+--------------------------------------------------------------------------+%s\n' "$dim" "$reset"
   printf '       %s| %sOPTIONAL DEBIAN TOOLS%s                                                    |%s\n' "$dim" "$orange" "$dim" "$reset"
