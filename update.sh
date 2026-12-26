@@ -147,6 +147,137 @@ section_gems() {
   fi
 }
 
+
+# --- 7. Caido CLI and Metasploit (native Linux or Termux Debian proot) ---
+section_caido_metasploit() {
+  local platform="${HUNT_PLATFORM:-unknown}"
+
+  if [[ "$platform" == termux ]]; then
+    if ! command -v proot-distro >/dev/null 2>&1; then
+      echo "proot-distro not found -- skipping Caido/Metasploit proot updates."
+      return 0
+    fi
+    if ! proot-distro login debian -- true 2>/dev/null; then
+      echo "Debian proot is not installed -- skipping Caido/Metasploit updates."
+      return 0
+    fi
+
+    local proot_update_script
+    proot_update_script="$(cat <<'PROOT_UPDATE'
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+CAIDO_FAILED=0
+MSF_FAILED=0
+
+if command -v caido-cli >/dev/null 2>&1; then
+  CAIDO_HOME="/opt/caido"
+  CAIDO_ARCHIVE="/tmp/caido.tar.gz"
+  RELEASE="$(curl -fsSL https://caido.download/releases/latest)" || RELEASE=""
+  if [ -n "$RELEASE" ]; then
+    URL="$(printf "%s" "$RELEASE" | jq -r '.links[] | select(.kind=="cli" and .os=="linux" and .arch=="aarch64") | .link')" || URL=""
+    if [ -n "$URL" ] && [ "$URL" != "null" ] \
+      && mkdir -p "$CAIDO_HOME" \
+      && curl -fL "$URL" -o "$CAIDO_ARCHIVE" \
+      && tar -xzf "$CAIDO_ARCHIVE" -C "$CAIDO_HOME" \
+      && [ -f "$CAIDO_HOME/caido-cli" ] \
+      && chmod +x "$CAIDO_HOME/caido-cli" \
+      && ln -sf "$CAIDO_HOME/caido-cli" /usr/local/bin/caido-cli; then
+      echo "Caido CLI updated under $CAIDO_HOME."
+    else
+      echo "Caido CLI update failed." >&2
+      CAIDO_FAILED=1
+    fi
+  else
+    echo "Caido release metadata is empty or unavailable." >&2
+    CAIDO_FAILED=1
+  fi
+else
+  echo "Caido CLI not installed in Debian proot -- skipping."
+fi
+
+if command -v msfconsole >/dev/null 2>&1; then
+  if ! apt-get update -y || ! apt-get install --only-upgrade -y metasploit-framework; then
+    MSF_FAILED=1
+  fi
+else
+  echo "Metasploit not installed in Debian proot -- skipping."
+fi
+if (( CAIDO_FAILED || MSF_FAILED )); then exit 1; fi
+PROOT_UPDATE
+)"
+    proot-distro login debian -- bash -c "$proot_update_script"
+    return
+  fi
+
+  case "$platform" in
+    debian|kali|fedora) ;;
+    *)
+      echo "Unsupported platform ($platform) -- skipping Caido/Metasploit updates."
+      return 0
+      ;;
+  esac
+
+  local update_failed=0
+  if command -v caido-cli >/dev/null 2>&1; then
+    local caido_arch="" host_arch caido_home caido_bin caido_archive release url
+    host_arch="$(uname -m)"
+    case "$host_arch" in
+      aarch64|arm64) caido_arch="aarch64" ;;
+      x86_64|amd64) caido_arch="x86_64" ;;
+      *) echo "Caido CLI is not available for host architecture $host_arch; skipping Caido." ;;
+    esac
+
+    if [ -n "$caido_arch" ]; then
+      caido_home="$HOME/.local/caido"
+      caido_bin="$HOME/.local/bin"
+      caido_archive="${TMPDIR:-/tmp}/caido-cli.tar.gz"
+      release="$(curl -fsSL https://caido.download/releases/latest)" || release=""
+      if [ -n "$release" ]; then
+        url="$(printf "%s" "$release" | jq -r --arg arch "$caido_arch" '.links[] | select(.kind=="cli" and .os=="linux" and .arch==$arch) | .link')" || url=""
+        if [ -n "$url" ] && [ "$url" != "null" ] \
+          && mkdir -p "$caido_home" "$caido_bin" \
+          && curl -fL "$url" -o "$caido_archive" \
+          && tar -xzf "$caido_archive" -C "$caido_home" \
+          && [ -f "$caido_home/caido-cli" ] \
+          && chmod +x "$caido_home/caido-cli" \
+          && ln -sf "$caido_home/caido-cli" "$caido_bin/caido-cli"; then
+          grep -Fq "$caido_bin" "$HOME/.bashrc" 2>/dev/null \
+            || printf 'export PATH="$PATH:%s"\n' "$caido_bin" >> "$HOME/.bashrc"
+          export PATH="$PATH:$caido_bin"
+          echo "Caido CLI updated under $caido_home."
+        else
+          echo "Caido CLI download, extraction, or update failed." >&2
+          update_failed=1
+        fi
+      else
+        echo "Caido release metadata is empty or unavailable." >&2
+        update_failed=1
+      fi
+    fi
+  else
+    echo "Caido CLI not installed -- skipping."
+  fi
+
+  if command -v msfconsole >/dev/null 2>&1; then
+    case "$platform" in
+      debian)
+        hunt_update_privileged apt-get update -y &&
+          hunt_update_privileged apt-get install --only-upgrade -y metasploit-framework || update_failed=1
+        ;;
+      kali)
+        hunt_update_privileged apt update -y &&
+          hunt_update_privileged apt install --only-upgrade -y metasploit-framework || update_failed=1
+        ;;
+      fedora)
+        hunt_update_privileged dnf upgrade --refresh -y metasploit-framework || update_failed=1
+        ;;
+    esac
+  else
+    echo "Metasploit not installed -- skipping."
+  fi
+  return "$update_failed"
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   hunt_log_init "$ROOT/logs/update-$(date -u +%Y%m%dT%H%M%SZ).log"
   hunt_info "Detected platform: $HUNT_PLATFORM"
@@ -156,6 +287,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   run_section "Nuclei templates"            section_nuclei_templates
   run_section "Git-cloned tools (config/update-targets.txt)" section_git_repos
   run_section "Ruby gems (wpscan)"          section_gems
+  run_section "Caido and Metasploit"         section_caido_metasploit
 
   echo
   if [ "${#FAILED[@]}" -eq 0 ]; then
