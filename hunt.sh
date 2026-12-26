@@ -12,6 +12,7 @@ source "$ROOT/core/safety.sh"
 source "$ROOT/core/logging.sh"
 source "$ROOT/core/runner.sh"
 source "$ROOT/core/report.sh"
+source "$ROOT/core/banner.sh"
 
 # Keep the menu usable if no optional color theme has been sourced.
 C_MAGENTA="${C_MAGENTA:-$(printf '\033[35m')}"
