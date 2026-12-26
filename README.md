@@ -823,7 +823,7 @@ keeping, the path moved from `~/hunt/targets/<label>/` to
 ## Credit
 
 Built by Idorenyin Bassey.
-[github.com/idorenyinbassey/mobile-pentest-toolkit](https://github.com/idorenyinbassey/Hunt-v2)
+[github.com/idorenyinbassey/Hunt-v2](https://github.com/idorenyinbassey/Hunt-v2)
 
 
 ## HUNT AI
