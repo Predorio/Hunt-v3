@@ -44,6 +44,11 @@ cat > "$BIN/apt-get" <<'STUB'
 #!/usr/bin/env bash
 echo "apt-get $*" >> "$CALLS"
 STUB
+cat > "$BIN/sudo" <<'STUB'
+#!/usr/bin/env bash
+echo "sudo $*" >> "$CALLS"
+"$@"
+STUB
 chmod +x "$BIN"/*
 HOME="$TMP/home" TMPDIR="$TMP" PATH="$BIN:/usr/bin:/bin"
 export HOME TMPDIR PATH
