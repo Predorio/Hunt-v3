@@ -96,6 +96,11 @@ printf '\n' >> "$CALLS"
 PIP
 chmod +x "$PYENV_PIP"
 
+# Isolate the wafw00f Debian check from host-installed tools while keeping
+# Bash discoverable for the fake pip executable's /usr/bin/env shebang.
+mkdir -p "$TMP/isolated-path"
+ln -s "$(command -v bash)" "$TMP/isolated-path/bash"
+
 : > "$CALLS"
 HOME="$linux_home" HUNT_PLATFORM=debian source "$TMP/xsstrike.sh"
 command_log 'venv-pip install --no-input -r '"$linux_home"'/XSStrike/requirements.txt' "XSStrike Debian uses shared venv pip without break-system-packages"
@@ -103,7 +108,10 @@ command_log 'venv-pip install --no-input -r '"$linux_home"'/XSStrike/requirement
 HOME="$linux_home" HUNT_PLATFORM=debian source "$TMP/sstimap.sh"
 command_log 'venv-pip install --no-input -r '"$linux_home"'/SSTImap/requirements.txt' "SSTImap Debian uses shared venv pip without break-system-packages"
 : > "$CALLS"
+old_path="$PATH"
+PATH="$TMP/isolated-path"
 HOME="$linux_home" HUNT_PLATFORM=debian source "$TMP/wafw00f.sh"
+PATH="$old_path"
 command_log 'venv-pip install --no-input wafw00f' "wafw00f Debian uses shared venv pip"
 : > "$CALLS"
 HOME="$linux_home" HUNT_PLATFORM=debian source "$TMP/corsy.sh"
