@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 source "$ROOT/update.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
