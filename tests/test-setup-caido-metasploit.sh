@@ -27,7 +27,7 @@ grep -Fq "proot-distro login debian -- bash -c '" "$TMP/proot.sh" && ok "origina
 cat > "$TMP/expected-proot.txt" <<'EXPECTED_PROOT'
 log "Debian proot"
 # Testing the actual condition (can we log in?) instead of grepping
-# \`proot-distro list\` output -- that text format differs between the
+# `proot-distro list` output -- that text format differs between the
 # proot-distro version Termux's pkg ships and newer rewrites, so parsing
 # it is fragile. Also avoids the harmless but noisy "container 'debian'
 # already exists" error on reruns.
