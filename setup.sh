@@ -263,8 +263,13 @@ fi
 log "XSStrike (modules/xsstrike.sh's external dependency)"
 if checkout_tool "XSStrike" https://github.com/s0md3v/XSStrike "$HOME/XSStrike" xsstrike.py; then
   if [ -f "$HOME/XSStrike/requirements.txt" ]; then
-    pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \
-      || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
+    if [ "$HUNT_PLATFORM" = termux ]; then
+      pip install --no-input --break-system-packages -r "$HOME/XSStrike/requirements.txt" \
+        || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
+    else
+      "$PYENV_PIP" install --no-input -r "$HOME/XSStrike/requirements.txt" \
+        || { warn "XSStrike pip deps failed"; FAILED+=("XSStrike deps"); }
+    fi
   fi
 fi
 
@@ -282,8 +287,13 @@ log "SSTImap (modules/sstimap.sh's external dependency)"
 # successor, same author lineage, same basic -u <url> usage.
 if checkout_tool "SSTImap" https://github.com/vladko312/SSTImap "$HOME/SSTImap" sstimap.py; then
   if [ -f "$HOME/SSTImap/requirements.txt" ]; then
+    if [ "$HUNT_PLATFORM" = termux ]; then
     pip install --no-input --break-system-packages -r "$HOME/SSTImap/requirements.txt" \
       || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
+  else
+    "$PYENV_PIP" install --no-input -r "$HOME/SSTImap/requirements.txt" \
+      || { warn "SSTImap pip deps failed"; FAILED+=("SSTImap deps"); }
+  fi
   fi
 fi
 
@@ -382,14 +392,24 @@ log "wafw00f (modules/wafw00f.sh) -- official PyPI package, confirmed"
 if command -v wafw00f >/dev/null 2>&1; then
   log "wafw00f already installed, skipping"
 else
-  pip install --no-input --break-system-packages wafw00f \
-    || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+  if [ "$HUNT_PLATFORM" = termux ]; then
+    pip install --no-input --break-system-packages wafw00f \
+      || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+  else
+    "$PYENV_PIP" install --no-input wafw00f \
+      || { warn "wafw00f pip install failed"; FAILED+=("wafw00f"); }
+  fi
 fi
 
 log "Corsy (modules/corsy.sh)"
 if checkout_tool "Corsy" https://github.com/s0md3v/Corsy "$HOME/Corsy" corsy.py; then
-  pip install --no-input --break-system-packages requests \
-    || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
+  if [ "$HUNT_PLATFORM" = termux ]; then
+    pip install --no-input --break-system-packages requests \
+      || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
+  else
+    "$PYENV_PIP" install --no-input requests \
+      || { warn "Corsy's one dependency (requests) failed to install"; FAILED+=("Corsy deps"); }
+  fi
 fi
 
 log "Wordlists"
