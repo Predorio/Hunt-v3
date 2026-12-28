@@ -102,9 +102,7 @@ class Agent:
                 number = int(json.loads(arguments or "{}").get("page", 1))
             except (ValueError, TypeError, AttributeError):
                 number = 1
-            result = page(found, number)
-            self.displayed_finding_ids.update(_finding_ids_in_content(result))
-            return result
+            return page(found, number)
         if name == "propose_finding":
             if self.mode != "agent":
                 return "Refused: that tool is not available in this mode."
@@ -210,6 +208,9 @@ class Agent:
             result = self.call_tool(tool_name, function.get("arguments"))
             if not self.llm.is_local:
                 result = redact(result, 4000)
+            # Only IDs in the exact post-redaction content sent to the model count
+            # as displayed and therefore eligible for a report proposal.
+            self.displayed_finding_ids.update(_finding_ids_in_content(result))
             # Validate only IDs present in the exact tool content the model receives.
             # This respects both the 20-row display cap and any later redaction limit.
             sent_finding_ids.update(_finding_ids_in_content(result))
