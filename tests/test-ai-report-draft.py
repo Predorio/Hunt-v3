@@ -1,0 +1,165 @@
+import contextlib
+import csv
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(tempfile.mkdtemp(prefix="hunt-ai-report-draft-"))
+os.environ["HUNT_ROOT"] = str(ROOT)
+os.environ.pop("HUNT_STOP_FILE", None)
+os.environ.pop("HUNT_SCOPE_FILE", None)
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ai"))
+import agent  # noqa: E402
+import findings  # noqa: E402
+import tools  # noqa: E402
+
+HOST = "app.example.com"
+
+
+def write(relative, content):
+    path = ROOT / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def init_report():
+    script = (
+        'source "$HUNT_ROOT/core/common.sh"\n'
+        'source "$HUNT_ROOT/core/logging.sh"\n'
+        'source "$HUNT_ROOT/core/report.sh"\n'
+        'report_init "$1" >/dev/null\n'
+    )
+    env = {**os.environ, "HUNT_ROOT": str(ROOT)}
+    subprocess.run(["bash", "-c", script, "test-report", "t"],
+                   cwd=ROOT, env=env, check=True, capture_output=True, text=True)
+
+
+class ReportDraftTests(unittest.TestCase):
+    def setUp(self):
+        for child in ROOT.iterdir():
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
+        write("config/scope.txt", HOST + "\n")
+        write(
+            "runs/t/r1/dalfox/output/dalfox_results.txt",
+            f"[POC][R][GET] https://{HOST}/search?q=%3Cscript%3E&token=TOP_SECRET\n",
+        )
+        self.finding = next(iter(findings.collect("t", HOST).values()))
+        self.prompts = []
+        self.answer = ""
+        self.output = io.StringIO()
+        self.runner = tools.Runner(
+            "t", HOST,
+            ask=lambda prompt: self.prompts.append(prompt) or self.answer,
+        )
+        self.bot = agent.Agent(None, self.runner, "agent")
+
+    def propose(self, finding_id=None, title="Missing access control"):
+        payload = {"finding_id": finding_id or self.finding["id"], "title": title}
+        with contextlib.redirect_stdout(self.output):
+            return self.bot.call_tool("propose_finding", json.dumps(payload))
+
+    def rows(self):
+        path = ROOT / "reports/t/findings.csv"
+        if not path.exists():
+            return []
+        with path.open(newline="", encoding="utf-8") as stream:
+            return list(csv.DictReader(stream))
+
+    def test_agent_tool_spec_exposes_proposal_with_only_finding_id_and_title(self):
+        specs = agent.tool_specs("agent")
+        proposal = next(item["function"] for item in specs
+                        if item["function"]["name"] == "propose_finding")
+        params = proposal["parameters"]
+        self.assertEqual(params["required"], ["finding_id", "title"])
+        self.assertTrue(params["additionalProperties"] is False)
+        self.assertEqual(set(params["properties"]), {"finding_id", "title"})
+
+    def test_ask_mode_does_not_expose_or_allow_report_proposal(self):
+        self.assertNotIn("propose_finding", {
+            item["function"]["name"] for item in agent.tool_specs("ask")
+        })
+        ask_bot = agent.Agent(None, self.runner, "ask")
+        result = ask_bot.call_tool(
+            "propose_finding",
+            json.dumps({"finding_id": self.finding["id"], "title": "Do not write"}),
+        )
+        self.assertIn("not available in this mode", result)
+        self.assertEqual(self.prompts, [])
+        self.assertFalse((ROOT / "reports/t/findings.csv").exists())
+
+    def test_approved_proposal_uses_real_finding_fields_and_open_status(self):
+        self.answer = "ADD TO REPORT"
+        result = self.propose(title="Missing access-control validation")
+        self.assertIn("added to the evidence report", result)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn("ADD TO REPORT", self.prompts[0])
+        self.assertIn(self.finding["id"], self.output.getvalue())
+        self.assertIn(self.finding["location"], self.output.getvalue())
+        self.assertIn(self.finding["severity"], self.output.getvalue())
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["finding_id"], self.finding["id"])
+        self.assertEqual(row["asset"], self.finding["location"])
+        self.assertEqual(row["severity"], self.finding["severity"])
+        self.assertEqual(row["title"], "Missing access-control validation")
+        self.assertEqual(row["status"], "Open")
+
+    def test_decline_leaves_existing_findings_csv_unchanged(self):
+        init_report()
+        path = ROOT / "reports/t/findings.csv"
+        before = path.read_bytes()
+        result = self.propose(title="Do not add this")
+        self.assertIn("operator declined", result)
+        self.assertIn("No report change was made", result)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.rows(), [])
+
+    def test_fabricated_finding_id_is_refused_without_prompt_or_write(self):
+        init_report()
+        path = ROOT / "reports/t/findings.csv"
+        before = path.read_bytes()
+        result = self.propose(finding_id="F-000000", title="Invented finding")
+        self.assertIn("not a currently-known finding", result)
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.rows(), [])
+
+    def test_title_is_redacted_before_display_and_before_csv_write(self):
+        self.answer = "ADD TO REPORT"
+        secret_title = "Cookie: sid=VERY_SECRET_VALUE"
+        result = self.propose(title=secret_title)
+        self.assertIn("added to the evidence report", result)
+        self.assertNotIn("VERY_SECRET_VALUE", self.output.getvalue())
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Cookie: [redacted]")
+        self.assertNotIn("VERY_SECRET_VALUE", (ROOT / "reports/t/findings.csv").read_text())
+
+    def test_model_cannot_supply_asset_severity_or_status(self):
+        init_report()
+        path = ROOT / "reports/t/findings.csv"
+        before = path.read_bytes()
+        payload = {
+            "finding_id": self.finding["id"],
+            "title": "Injected metadata",
+            "asset": "attacker.example",
+            "severity": "critical",
+            "status": "Confirmed",
+        }
+        result = self.bot.call_tool("propose_finding", json.dumps(payload))
+        self.assertIn("invalid finding proposal", result)
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(path.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
