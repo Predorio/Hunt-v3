@@ -31,6 +31,7 @@ auth_defaults() {
   : "${USER_FIELD:=username}"
   : "${PASS_FIELD:=password}"
   : "${CSRF_FIELD:=}"
+  : "${EXTRA_FIELDS:=}"
   : "${TEST_URL:=}"
   : "${SUCCESS_STRING:=}"
 }
@@ -46,7 +47,7 @@ load_auth_config() {
   while IFS= read -r line; do
     key="${line%%=*}"; encoded="${line#*=}"
     case "$key" in
-      LOGIN_PAGE|LOGIN_POST|USER_FIELD|PASS_FIELD|CSRF_FIELD|TEST_URL|SUCCESS_STRING) ;;
+      LOGIN_PAGE|LOGIN_POST|USER_FIELD|PASS_FIELD|CSRF_FIELD|EXTRA_FIELDS|TEST_URL|SUCCESS_STRING) ;;
       *) continue ;;
     esac
     value="$(printf '%s' "$encoded" | base64 -d 2>/dev/null)" || {
@@ -63,7 +64,7 @@ save_auth_config() {
   tmp="$(mktemp "${CONF}.XXXXXX")"
   {
     printf '# HUNT_AUTH_CONFIG_V2\n'
-    for key in LOGIN_PAGE LOGIN_POST USER_FIELD PASS_FIELD CSRF_FIELD TEST_URL SUCCESS_STRING; do
+    for key in LOGIN_PAGE LOGIN_POST USER_FIELD PASS_FIELD CSRF_FIELD EXTRA_FIELDS TEST_URL SUCCESS_STRING; do
       value="${!key}"
       printf '%s=%s\n' "$key" "$(printf '%s' "$value" | base64 | tr -d '\n')"
     done
@@ -172,6 +173,8 @@ read -r -p "Username: " USERNAME
 read -r -s -p "Password: " PASSWORD; echo
 read -r -p "CSRF token field name (blank if none) [${CSRF_FIELD:-}]: " IN
 CSRF_FIELD="${IN:-$CSRF_FIELD}"
+read -r -p "Extra static form fields (name=value, comma-separated, blank if none) [${EXTRA_FIELDS:-}]: " IN
+EXTRA_FIELDS="${IN:-$EXTRA_FIELDS}"
 read -r -p "A URL to verify login against (e.g. /dashboard) [${TEST_URL:-}]: " IN
 TEST_URL="${IN:-$TEST_URL}"
 read -r -p "A string only present when logged in (e.g. 'Logout') [${SUCCESS_STRING:-}]: " IN
@@ -218,6 +221,25 @@ for field in "$USER_FIELD" "$PASS_FIELD" "$CSRF_FIELD"; do
     *"@"*) hunt_fatal "Form field names must not contain @." ;;
   esac
 done
+
+EXTRA_POST_ARGS=()
+if [ -n "$EXTRA_FIELDS" ]; then
+  IFS=',' read -r -a EXTRA_FIELD_PAIRS <<< "$EXTRA_FIELDS"
+  for pair in "${EXTRA_FIELD_PAIRS[@]}"; do
+    case "$pair" in
+      *=*) ;;
+      *) hunt_fatal "Extra static form fields must use name=value, comma-separated." ;;
+    esac
+    field="${pair%%=*}"
+    value="${pair#*=}"
+    [ -n "$field" ] || hunt_fatal "Extra static form field names must not be empty."
+    case "$field" in
+      *"@"*) hunt_fatal "Form field names must not contain @." ;;
+    esac
+    EXTRA_POST_ARGS+=(--data-urlencode "$field=$value")
+  done
+fi
+
 exec {USER_FD}< <(printf '%s' "$USERNAME")
 exec {PASS_FD}< <(printf '%s' "$PASSWORD")
 POST_ARGS=(--data-urlencode "$USER_FIELD@/dev/fd/$USER_FD"
@@ -226,6 +248,7 @@ if [ -n "$CSRF_FIELD" ] && [ -n "$CSRF_VALUE" ]; then
   exec {CSRF_FD}< <(printf '%s' "$CSRF_VALUE")
   POST_ARGS+=(--data-urlencode "$CSRF_FIELD@/dev/fd/$CSRF_FD")
 fi
+POST_ARGS+=("${EXTRA_POST_ARGS[@]}")
 
 hunt_stop_check
 POST_HOST="$(auth_url_host "$LOGIN_POST")" || hunt_fatal "Invalid login POST URL."
