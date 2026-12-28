@@ -167,15 +167,27 @@ if [ "$EXIT_CODE" -eq 0 ] && ask "Run ffuf directory fuzzing on all $COUNT hosts
         REQ_PROTO="$(build_raw_request "$URL" "$REQ_FILE" yes)"
         chmod 600 "$REQ_FILE"
         ffuf -request "$REQ_FILE" -request-proto "$REQ_PROTO" -w "$WORDLIST" \
-          -mc 200,204,301,302,307,401,403 -rate "$FRATE" -t 20 -silent \
-          -o "$D/loot/ffuf/${HOST_SAFE}.json" -of json
+          -mc 200,204,301,302,307,401,403 -rate "$FRATE" -t 20 -s \
+          -o "$D/loot/ffuf/${HOST_SAFE}.json" -of json || {
+            EXIT_CODE=$?
+            hunt_err "ffuf failed for $URL (exit $EXIT_CODE); stopping remaining scan stages"
+            break
+          }
       else
         ffuf -u "${URL%/}/FUZZ" -w "$WORDLIST" \
-          -mc 200,204,301,302,307,401,403 -rate "$FRATE" -t 20 -silent \
-          -o "$D/loot/ffuf/${HOST_SAFE}.json" -of json
+          -mc 200,204,301,302,307,401,403 -rate "$FRATE" -t 20 -s \
+          -o "$D/loot/ffuf/${HOST_SAFE}.json" -of json || {
+            EXIT_CODE=$?
+            hunt_err "ffuf failed for $URL (exit $EXIT_CODE); stopping remaining scan stages"
+            break
+          }
       fi
     done < "$LIVE"
-    hunt_info "ffuf done: $D/loot/ffuf/"
+    if [ "$EXIT_CODE" -eq 0 ]; then
+      hunt_info "ffuf done: $D/loot/ffuf/"
+    else
+      hunt_err "ffuf stage failed; partial output is in $D/loot/ffuf/"
+    fi
   fi
 else
   hunt_info "Skipping ffuf"
