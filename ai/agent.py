@@ -137,7 +137,8 @@ class Agent:
                 "Type ADD TO REPORT to save this, or press Enter to skip: "
             ).strip() != "ADD TO REPORT":
                 return (
-                    f"The operator declined adding finding {finding['id']} to the evidence report. "
+                    "The operator declined. Do not request this tool again unless asked. "
+                    f"Finding ID: {finding['id']}. Proposed title: {safe_title}. "
                     "No report change was made."
                 )
             success, detail = self.runner.add_finding_to_report(
