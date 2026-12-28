@@ -106,6 +106,8 @@ class ReportDraftTests(unittest.TestCase):
         self.assertIn(self.finding["id"], self.output.getvalue())
         self.assertIn(self.finding["location"], self.output.getvalue())
         self.assertIn(self.finding["severity"], self.output.getvalue())
+        self.assertIn(self.finding["tool"], self.output.getvalue())
+        self.assertIn("Missing access-control validation", self.output.getvalue())
         rows = self.rows()
         self.assertEqual(len(rows), 1)
         row = rows[0]
