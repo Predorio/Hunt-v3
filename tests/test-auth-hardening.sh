@@ -211,8 +211,10 @@ SAVED_BASELINE_EXTRA=$(awk -F= '$1=="EXTRA_FIELDS" {print $2}' "$CONFIG" | base6
 
 # A configured static field is sent in the same POST as the existing fields.
 EXTRA_INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nredirect=/dashboard\n\n\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
-if ! printf '%s\n' "$EXTRA_INPUT" | FAKE_EXPECT_EXTRA='redirect=/dashboard' PATH="$FAKEBIN:$PATH" \
-  bash "$ROOT/modules/auth.sh" "$LABEL_EXTRA" login >"$TEST_TMP/auth-extra-output" 2>&1; then
+export FAKE_EXPECT_EXTRA='redirect=/dashboard'
+if ! printf '%s\n' "$EXTRA_INPUT" | PATH="$FAKEBIN:$PATH" \
+  bash -x "$ROOT/modules/auth.sh" "$LABEL_EXTRA" login >"$TEST_TMP/auth-extra-output" 2>&1; then
+  unset FAKE_EXPECT_EXTRA
   echo "FAIL: login with an extra static field failed; transcript follows:"
   cat "$TEST_TMP/auth-extra-output"
   exit 1
