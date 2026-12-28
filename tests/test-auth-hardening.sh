@@ -235,7 +235,7 @@ SAVED_EXTRA=$(awk -F= '$1=="EXTRA_FIELDS" {print $2}' "$EXTRA_CONFIG" | base64 -
 }
 
 # An @ in an extra field name uses the existing field-name rejection.
-BAD_INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nbad@field=value\n\n\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
+BAD_INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nbad@field=value\nhttps://example.test/dashboard\nLogout\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
 if printf '%s\n' "$BAD_INPUT" | PATH="$FAKEBIN:$PATH" \
   bash "$ROOT/modules/auth.sh" "$LABEL_BAD" login >"$TEST_TMP/auth-bad-output" 2>&1; then
   echo "FAIL: extra field name containing @ was accepted"
