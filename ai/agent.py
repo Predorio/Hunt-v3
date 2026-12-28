@@ -86,6 +86,7 @@ class Agent:
     def __init__(self, llm, runner, mode, preview=False):
         self.llm, self.runner, self.mode, self.preview = llm, runner, mode, preview
         self.turns = []
+        self.displayed_finding_ids = set()
 
     def set_client(self, client):
         previous = (getattr(self.llm, "name", None), getattr(self.llm, "model", None))
@@ -101,7 +102,9 @@ class Agent:
                 number = int(json.loads(arguments or "{}").get("page", 1))
             except (ValueError, TypeError, AttributeError):
                 number = 1
-            return page(found, number)
+            result = page(found, number)
+            self.displayed_finding_ids.update(_finding_ids_in_content(result))
+            return result
         if name == "propose_finding":
             if self.mode != "agent":
                 return "Refused: that tool is not available in this mode."
@@ -120,6 +123,8 @@ class Agent:
             )
             if finding is None:
                 return "Refused: finding_id is not a currently-known finding."
+            if finding["id"].casefold() not in self.displayed_finding_ids:
+                return "Refused: finding_id has not been displayed to the model in this turn."
             safe_title = redact(proposed_title.strip(), 200)
             if not safe_title.strip():
                 return "Refused: the proposed title is empty after redaction."
@@ -165,7 +170,9 @@ class Agent:
         system = PROMPT.format(host=self.runner.host, mode=MODES[self.mode])
         current_findings = collect(self.runner.label, self.runner.host)
         system += "\n\nCurrent findings:\n" + page(current_findings)
-        sent_finding_ids = _finding_ids_in_content(page(current_findings))
+        initial_page = page(current_findings)
+        sent_finding_ids = _finding_ids_in_content(initial_page)
+        self.displayed_finding_ids = set(sent_finding_ids)
         for step in range(MAX_STEPS):
             if policy.configured_stop_file().exists():
                 return "STOP switch is active."
