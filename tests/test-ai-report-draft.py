@@ -119,15 +119,25 @@ class ReportDraftTests(unittest.TestCase):
         self.assertEqual(row["title"], "Missing access-control validation")
         self.assertEqual(row["status"], "Open")
 
-    def test_decline_leaves_existing_findings_csv_unchanged(self):
+    def test_decline_returns_standard_tool_declined_message_and_writes_nothing(self):
         init_report()
         path = ROOT / "reports/t/findings.csv"
         before = path.read_bytes()
-        result = self.propose(title="Do not add this")
-        self.assertIn("operator declined", result)
-        self.assertIn("No report change was made", result)
+        title = "Cookie: sid=VERY_SECRET_VALUE"
+        result = self.propose(title=title)
+        self.assertEqual(
+            result,
+            "The operator declined. Do not request this tool again unless asked. "
+            f"Finding ID: {self.finding['id']}. Proposed title: Cookie: [redacted]. "
+            "No report change was made.",
+        )
+        self.assertIn(self.finding["id"], result)
+        self.assertIn("Cookie: [redacted]", result)
+        self.assertNotIn("VERY_SECRET_VALUE", result)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.rows(), [])
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn("ADD TO REPORT", self.prompts[0])
 
     def test_real_but_not_displayed_finding_is_refused_without_prompt(self):
         lines = [
