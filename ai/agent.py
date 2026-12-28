@@ -44,6 +44,18 @@ def tool_specs(mode):
     specs = [spec("list_findings", "List findings, most severe first, 20 per page.", {"page": {"type": "integer"}})]
     if mode == "agent":
         specs += [spec(f"run_{n}", f"{tier}: {text}") for n, (tier, _, text) in MODULES.items()]
+        propose = spec(
+            "propose_finding",
+            "Propose adding one currently displayed finding to the evidence report. "
+            "The operator must explicitly type ADD TO REPORT; otherwise nothing is written.",
+            {
+                "finding_id": {"type": "string", "pattern": "^F-[0-9a-fA-F]{6}$"},
+                "title": {"type": "string", "minLength": 1, "maxLength": 500},
+            },
+        )
+        propose["function"]["parameters"]["required"] = ["finding_id", "title"]
+        propose["function"]["parameters"]["additionalProperties"] = False
+        specs.append(propose)
     return specs
 
 
@@ -90,6 +102,52 @@ class Agent:
             except (ValueError, TypeError, AttributeError):
                 number = 1
             return page(found, number)
+        if name == "propose_finding":
+            if self.mode != "agent":
+                return "Refused: that tool is not available in this mode."
+            try:
+                payload = json.loads(arguments or "{}")
+            except (ValueError, TypeError):
+                return "Refused: invalid finding proposal."
+            if not isinstance(payload, dict) or set(payload) != {"finding_id", "title"}:
+                return "Refused: invalid finding proposal."
+            finding_id, proposed_title = payload["finding_id"], payload["title"]
+            if not isinstance(finding_id, str) or not isinstance(proposed_title, str):
+                return "Refused: invalid finding proposal."
+            finding = next(
+                (item for key, item in found.items() if key.casefold() == finding_id.casefold()),
+                None,
+            )
+            if finding is None:
+                return "Refused: finding_id is not a currently-known finding."
+            safe_title = redact(proposed_title.strip(), 200)
+            if not safe_title.strip():
+                return "Refused: the proposed title is empty after redaction."
+            asset, severity = finding["location"], finding["severity"]
+            print("\\nProposed evidence report entry:")
+            print(f"Finding ID: {finding['id']}")
+            print(f"Asset: {asset}")
+            print(f"Source tool: {finding['tool']}")
+            print(f"Severity: {severity}")
+            print(f"Proposed title: {safe_title}")
+            if self.runner.ask(
+                "Type ADD TO REPORT to save this, or press Enter to skip: "
+            ).strip() != "ADD TO REPORT":
+                return (
+                    f"The operator declined adding finding {finding['id']} to the evidence report. "
+                    "No report change was made."
+                )
+            success, detail = self.runner.add_finding_to_report(
+                finding["id"], safe_title, asset, severity
+            )
+            if not success:
+                return "The evidence report could not be updated safely: " + detail
+            audit("report_finding_added", host=self.runner.host, label=self.runner.label,
+                  finding_id=finding["id"], severity=severity)
+            return (
+                f"Finding {finding['id']} was added to the evidence report with status Open "
+                "after operator approval."
+            )
         if self.mode != "agent" or not name.startswith("run_"):
             return "Refused: that tool is not available in this mode."
         result = self.runner.run(name[4:])
