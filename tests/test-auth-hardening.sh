@@ -8,9 +8,13 @@ LABEL="auth-test-$(date +%s)-${RANDOM}"
 FAKEBIN="$TEST_TMP/bin"
 mkdir -p "$FAKEBIN" "$TEST_TMP/tmp"
 chmod 700 "$TEST_TMP" "$FAKEBIN" "$TEST_TMP/tmp"
+LABEL_EXTRA="${LABEL}-extra"
+LABEL_BAD="${LABEL}-bad"
 cleanup() {
-  rm -rf "$ROOT/targets/$LABEL" "$ROOT/runs/$LABEL"
+  rm -rf "$ROOT/targets/$LABEL" "$ROOT/runs/$LABEL" "$ROOT/targets/$LABEL_EXTRA" "$ROOT/runs/$LABEL_EXTRA" "$ROOT/targets/$LABEL_BAD" "$ROOT/runs/$LABEL_BAD"
   rm -f "$ROOT/private/sessions/data/$LABEL.age" "$ROOT/private/sessions/metadata/$LABEL.meta"
+  rm -f "$ROOT/private/sessions/data/$LABEL_EXTRA.age" "$ROOT/private/sessions/metadata/$LABEL_EXTRA.meta"
+  rm -f "$ROOT/private/sessions/data/$LABEL_BAD.age" "$ROOT/private/sessions/metadata/$LABEL_BAD.meta"
   rm -rf "$TEST_TMP"
 }
 trap cleanup EXIT
@@ -57,23 +61,36 @@ for arg in "${args[@]}"; do
 done
 printf 'argv_clean=%s\n' "$clean" >> "$FAKE_CURL_AUDIT"
 
-# The POST request must contain all three expected form fields. A fake
-# session cookie must never be issued for an empty or incomplete POST.
+# The POST request must contain the three existing credential/CSRF fields,
+# plus an optional static extra field. A fake session cookie must never be
+# issued for an incomplete POST.
 if [ "$referer" -eq 1 ]; then
-  [ "${#specs[@]}" -eq 3 ] || { echo "POST missing expected credential/CSRF fields" >&2; exit 99; }
+  expected_count=3
+  [ -z "${FAKE_EXPECT_EXTRA:-}" ] || expected_count=4
+  [ "${#specs[@]}" -eq "$expected_count" ] || { echo "POST missing expected form fields" >&2; exit 99; }
 fi
 
 for spec in "${specs[@]}"; do
-  value_file="${spec#*@}"
-  [[ "$value_file" =~ ^/dev/fd/[0-9]+$ ]] || { echo "credential value was not passed through an inherited file descriptor" >&2; exit 90; }
-  [ -r "$value_file" ] || { echo "credential descriptor is not readable" >&2; exit 91; }
   case "$spec" in
-    username@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_USER" ] || exit 92 ;;
-    password@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_PASSWORD" ] || exit 93 ;;
-    csrf_token@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_CSRF" ] || exit 94 ;;
-    *) echo "unexpected form field" >&2; exit 95 ;;
+    username@*|password@*|csrf_token@*)
+      value_file="${spec#*@}"
+      [[ "$value_file" =~ ^/dev/fd/[0-9]+$ ]] || { echo "credential value was not passed through an inherited file descriptor" >&2; exit 90; }
+      [ -r "$value_file" ] || { echo "credential descriptor is not readable" >&2; exit 91; }
+      case "$spec" in
+        username@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_USER" ] || exit 92 ;;
+        password@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_PASSWORD" ] || exit 93 ;;
+        csrf_token@*) [ "$(cat "$value_file")" = "$FAKE_EXPECT_CSRF" ] || exit 94 ;;
+      esac
+      printf 'credential_fd=%s\n' "$value_file" >> "$FAKE_CURL_AUDIT"
+      ;;
+    *)
+      [ -n "${FAKE_EXPECT_EXTRA:-}" ] && [ "$spec" = "$FAKE_EXPECT_EXTRA" ] || {
+        echo "unexpected static form field: $spec" >&2
+        exit 95
+      }
+      printf 'static_field=%s\n' "$spec" >> "$FAKE_CURL_AUDIT"
+      ;;
   esac
-  printf 'credential_fd=%s\n' "$value_file" >> "$FAKE_CURL_AUDIT"
 done
 
 if [ -n "$header_file" ]; then
@@ -122,7 +139,7 @@ AGE
 chmod 700 "$FAKEBIN/curl" "$FAKEBIN/age"
 
 OUTPUT="$TEST_TMP/auth-output"
-INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nhttps://example.test/dashboard\nLogout\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
+INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\n\nhttps://example.test/dashboard\nLogout\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
 if ! printf '%s\n' "$INPUT" | PATH="$FAKEBIN:$PATH" bash "$ROOT/modules/auth.sh" "$LABEL" login >"$OUTPUT" 2>&1; then
   echo "FAIL: mocked login command failed; auth transcript follows:"
   cat "$OUTPUT"
@@ -180,4 +197,66 @@ while IFS= read -r path; do
   [ ! -e "$path" ] || { echo "FAIL: temporary secret file was not cleaned up"; exit 1; }
 done < <(sed -n 's/^private_file=//p' "$FAKE_CURL_AUDIT")
 
+
+read_config_value() {
+  local file="$1" key="$2" line
+  while IFS= read -r line; do
+    if [[ "${line%%=*}" == "$key" ]]; then
+      printf '%s' "${line#*=}"
+      return 0
+    fi
+  done < "$file"
+  return 1
+}
+
+# Regression guard: the original login submits only username/password/CSRF.
+[ "$(grep -c '^static_field=' "$FAKE_CURL_AUDIT" || true)" -eq 0 ] || {
+  echo "FAIL: default login unexpectedly submitted an extra field"
+  exit 1
+}
+SAVED_BASELINE_EXTRA=$(read_config_value "$CONFIG" EXTRA_FIELDS | base64 -d)
+[ -z "$SAVED_BASELINE_EXTRA" ] || {
+  echo "FAIL: empty extra-field setting was not persisted"
+  exit 1
+}
+
+# A configured static field is sent in the same POST as the existing fields.
+EXTRA_INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nredirect=/dashboard\nhttps://example.test/dashboard\nLogout\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
+export FAKE_EXPECT_EXTRA='redirect=/dashboard'
+if ! printf '%s\n' "$EXTRA_INPUT" | PATH="$FAKEBIN:$PATH" \
+  bash "$ROOT/modules/auth.sh" "$LABEL_EXTRA" login >"$TEST_TMP/auth-extra-output" 2>&1; then
+  echo "FAIL: login with an extra static field failed; transcript follows:"
+  cat "$TEST_TMP/auth-extra-output"
+  exit 1
+fi
+unset FAKE_EXPECT_EXTRA
+grep -qx 'static_field=redirect=/dashboard' "$FAKE_CURL_AUDIT" || {
+  echo "FAIL: static extra field was not included in the POST"
+  exit 1
+}
+EXTRA_CONFIG="$ROOT/targets/$LABEL_EXTRA/loot/auth/config.env"
+grep -q '^EXTRA_FIELDS=' "$EXTRA_CONFIG" || {
+  echo "FAIL: extra-field setting was not persisted"
+  exit 1
+}
+SAVED_EXTRA=$(read_config_value "$EXTRA_CONFIG" EXTRA_FIELDS | base64 -d)
+[ "$SAVED_EXTRA" = 'redirect=/dashboard' ] || {
+  echo "FAIL: persisted extra-field setting does not match"
+  exit 1
+}
+
+# An @ in an extra field name uses the existing field-name rejection.
+BAD_INPUT=$(printf 'YES\nhttps://example.test/login\n\nusername\npassword\n%s\n%s\ncsrf_token\nbad@field=value\nhttps://example.test/dashboard\nLogout\n' "$FAKE_EXPECT_USER" "$FAKE_EXPECT_PASSWORD")
+if printf '%s\n' "$BAD_INPUT" | PATH="$FAKEBIN:$PATH" \
+  bash "$ROOT/modules/auth.sh" "$LABEL_BAD" login >"$TEST_TMP/auth-bad-output" 2>&1; then
+  echo "FAIL: extra field name containing @ was accepted"
+  exit 1
+fi
+grep -q 'Form field names must not contain @.' "$TEST_TMP/auth-bad-output" || {
+  echo "FAIL: extra field name rejection did not use the existing error"
+  cat "$TEST_TMP/auth-bad-output"
+  exit 1
+}
+
 echo "PASS: auth login and verification keep credentials/cookies out of curl argv, stream credential FDs, and clean up"
+
