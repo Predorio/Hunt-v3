@@ -23,6 +23,32 @@ import tools  # noqa: E402
 HOST = "app.example.com"
 
 
+class ScriptedLLM:
+    is_local = True
+
+    def __init__(self, finding_id, title):
+        self.finding_id = finding_id
+        self.title = title
+        self.requests = []
+
+    def chat(self, messages, tool_definitions):
+        self.requests.append(messages)
+        if len(self.requests) == 1:
+            return {
+                "tool_calls": [{
+                    "id": "call_report_draft",
+                    "function": {
+                        "name": "propose_finding",
+                        "arguments": json.dumps({
+                            "finding_id": self.finding_id,
+                            "title": self.title,
+                        }),
+                    },
+                }]
+            }
+        return {"content": "Understood."}
+
+
 def write(relative, content):
     path = ROOT / relative
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -118,6 +144,9 @@ class ReportDraftTests(unittest.TestCase):
         self.assertEqual(row["severity"], self.finding["severity"])
         self.assertEqual(row["title"], "Missing access-control validation")
         self.assertEqual(row["status"], "Open")
+        # report_add_finding receives Runner.label as report_init's target_label.
+        self.assertEqual(self.runner.label, "t")
+        self.assertTrue((ROOT / "reports" / self.runner.label / "findings.csv").is_file())
 
     def test_decline_returns_standard_tool_declined_message_and_writes_nothing(self):
         init_report()
@@ -138,6 +167,24 @@ class ReportDraftTests(unittest.TestCase):
         self.assertEqual(self.rows(), [])
         self.assertEqual(len(self.prompts), 1)
         self.assertIn("ADD TO REPORT", self.prompts[0])
+
+    def test_declined_proposal_uses_standard_tool_message_envelope(self):
+        llm = ScriptedLLM(self.finding["id"], "Cookie: sid=VERY_SECRET_VALUE")
+        bot = agent.Agent(llm, self.runner, "agent")
+        with contextlib.redirect_stdout(self.output):
+            answer = bot.ask("Add this finding to the report")
+        self.assertEqual(answer, "Understood.")
+        tool_message = llm.requests[1][-1]
+        self.assertEqual(set(tool_message), {"role", "tool_call_id", "content"})
+        self.assertEqual(tool_message["role"], "tool")
+        self.assertEqual(tool_message["tool_call_id"], "call_report_draft")
+        self.assertEqual(
+            tool_message["content"],
+            "The operator declined. Do not request this tool again unless asked. "
+            f"Finding ID: {self.finding['id']}. Proposed title: Cookie: [redacted]. "
+            "No report change was made.",
+        )
+        self.assertEqual(self.rows(), [])
 
     def test_real_but_not_displayed_finding_is_refused_without_prompt(self):
         lines = [
