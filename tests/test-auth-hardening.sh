@@ -198,12 +198,23 @@ while IFS= read -r path; do
 done < <(sed -n 's/^private_file=//p' "$FAKE_CURL_AUDIT")
 
 
+read_config_value() {
+  local file="$1" key="$2" line
+  while IFS= read -r line; do
+    if [[ "${line%%=*}" == "$key" ]]; then
+      printf '%s' "${line#*=}"
+      return 0
+    fi
+  done < "$file"
+  return 1
+}
+
 # Regression guard: the original login submits only username/password/CSRF.
 [ "$(grep -c '^static_field=' "$FAKE_CURL_AUDIT" || true)" -eq 0 ] || {
   echo "FAIL: default login unexpectedly submitted an extra field"
   exit 1
 }
-SAVED_BASELINE_EXTRA=$(awk -F= '$1=="EXTRA_FIELDS" {print $2}' "$CONFIG" | base64 -d)
+SAVED_BASELINE_EXTRA=$(read_config_value "$CONFIG" EXTRA_FIELDS | base64 -d)
 [ -z "$SAVED_BASELINE_EXTRA" ] || {
   echo "FAIL: empty extra-field setting was not persisted"
   exit 1
@@ -228,7 +239,7 @@ grep -q '^EXTRA_FIELDS=' "$EXTRA_CONFIG" || {
   echo "FAIL: extra-field setting was not persisted"
   exit 1
 }
-SAVED_EXTRA=$(awk -F= '$1=="EXTRA_FIELDS" {print $2}' "$EXTRA_CONFIG" | base64 -d)
+SAVED_EXTRA=$(read_config_value "$EXTRA_CONFIG" EXTRA_FIELDS | base64 -d)
 [ "$SAVED_EXTRA" = 'redirect=/dashboard' ] || {
   echo "FAIL: persisted extra-field setting does not match"
   exit 1
