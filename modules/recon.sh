@@ -187,11 +187,14 @@ PYEOF
     chmod 600 "$AUTH_SECRET_FILE"
     HTTPX_AUTH=(-sf "$AUTH_SECRET_FILE")
     HTTPX_HTTPS=(-nfs)
-    if ! httpx -h 2>&1 | grep -q -- '-sf'; then
+    # Capture help output before searching it. With pipefail enabled, grep -q
+    # can close the pipe early and make the help command appear to fail (SIGPIPE).
+    HTTPX_HELP="$(httpx -h 2>&1 || true)"
+    if ! grep -q -- '-sf' <<<"$HTTPX_HELP"; then
       hunt_fatal "This httpx build lacks -sf secret-file support. Update httpx before running authenticated recon; HUNT will not put the cookie in command arguments."
     fi
-    if ! httpx -h 2>&1 | grep -q -- '-nfs'; then
-      hunt_fatal "This httpx build lacks -nfs (no-fallback-scheme). Update httpx before authenticated recon so the saved session cannot be sent over cleartext HTTP."
+    if ! grep -q -- '-nfs' <<<"$HTTPX_HELP"; then
+      hunt_fatal "This httpx build lacks -nfs (no-fallback-scheme). Update httpx before running authenticated recon so the saved session cannot be sent over cleartext HTTP."
     fi
     unset COOKIE_LINE
   else
@@ -382,7 +385,9 @@ with open(destination, "w", encoding="utf-8") as output:
     output.write("\n".join(patterns) + ("\n" if patterns else ""))
 PYEOF
   chmod 600 "$KATANA_SCOPE_FILE"
-  if [ -s "$KATANA_SCOPE_FILE" ] && katana -h scope 2>&1 | grep -q -- '-cs'; then
+  # Avoid grep -q closing katana's help pipe early under pipefail.
+  KATANA_HELP="$(katana -h scope 2>&1 || true)"
+  if [ -s "$KATANA_SCOPE_FILE" ] && grep -q -- '-cs' <<<"$KATANA_HELP"; then
     run_piped_step "Crawling (katana)" 0 -- \
       'katana -list live_this_run.txt -d 2 -jc -silent -rl "$RL" -c 10 -cs "$KATANA_SCOPE_FILE" | anew urls.txt'
   else
