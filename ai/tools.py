@@ -23,6 +23,9 @@ MODULES = {
     "dalfox": ("active", "urls_gf_xss", "XSS testing of candidate URLs"),
     "sstimap": ("active", "urls_urls", "template injection testing"),
 }
+# Auth is an operator-only execution choice. It is deliberately kept out of
+# MODULES so the model-facing names, descriptions and parameters do not change.
+AUTH_CAPABLE = frozenset({"recon", "scan", "wpscan", "xsstrike", "dalfox", "sstimap"})
 # sqlmap, commix, brute and crack are deliberately absent: run them by hand.
 
 
@@ -139,9 +142,27 @@ class Runner:
                     stream.write("\n".join(urls) + "\n")
                 args, count = [self.label, filtered], len(urls)
 
-            rate = os.environ.get("MAX_HTTP_RATE", "module default")
             print(f"\nApproval needed: {name} ({tier}) - {purpose}")
-            print(f"Target: {self.host} | workspace: {self.label} | URLs: {count or 'set by module'} | rate: {rate}")
+
+            # A session is offered only for the six wrappers that already
+            # implement --auth, and only when the saved session is complete
+            # and bound to this exact target host. The model cannot select it.
+            use_session = False
+            if name in AUTH_CAPABLE and policy.session_exists(self.label, self.host):
+                choice = self.ask(
+                    "A saved session exists for this host. Use it for this run? "
+                    "Type USE SESSION to include it, or press Enter to run without it: "
+                )
+                use_session = choice.strip() == "USE SESSION"
+                if use_session:
+                    args.append("--auth")
+
+            rate = os.environ.get("MAX_HTTP_RATE", "module default")
+            summary = (f"Target: {self.host} | workspace: {self.label} | "
+                       f"URLs: {count or 'set by module'} | rate: {rate}")
+            if use_session:
+                summary += " | authentication: saved session will be used"
+            print(summary)
             if self.ask("Type APPROVE to run this tool once: ").strip() != "APPROVE":
                 return "The operator declined. Do not request this tool again unless asked."
 
