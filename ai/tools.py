@@ -2,6 +2,7 @@
 import fcntl
 import os
 import stat
+import subprocess
 import tempfile
 import time
 
@@ -96,6 +97,27 @@ class Runner:
             except OSError:
                 continue
         return "No safe diagnostic was recorded; inspect the HUNT run log."
+
+    def add_finding_to_report(self, finding_id, title, asset, severity):
+        """Append one finding using report.sh; status is deliberately not an argument."""
+        script = (
+            'source "$HUNT_ROOT/core/common.sh"\n'
+            'source "$HUNT_ROOT/core/logging.sh"\n'
+            'source "$HUNT_ROOT/core/report.sh"\n'
+            'report_add_finding "$@"\n'
+        )
+        env = {**policy.module_environment(), "HUNT_ROOT": str(ROOT)}
+        try:
+            result = subprocess.run(
+                [policy.trusted_bash_path(), "-c", script, "hunt-report",
+                 self.label, finding_id, title, asset, severity],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired, SystemExit) as exc:
+            return False, str(exc)
+        if result.returncode:
+            return False, (result.stderr.strip() or "report.sh returned a non-zero status")[:300]
+        return True, ""
 
     def run(self, name):
         if name not in MODULES:
