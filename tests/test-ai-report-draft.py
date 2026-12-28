@@ -60,6 +60,8 @@ class ReportDraftTests(unittest.TestCase):
             ask=lambda prompt: self.prompts.append(prompt) or self.answer,
         )
         self.bot = agent.Agent(None, self.runner, "agent")
+        # The model may only propose findings that were actually shown to it.
+        self.bot.call_tool("list_findings", "{}")
 
     def propose(self, finding_id=None, title="Missing access control"):
         payload = {"finding_id": finding_id or self.finding["id"], "title": title}
@@ -121,6 +123,21 @@ class ReportDraftTests(unittest.TestCase):
         self.assertIn("operator declined", result)
         self.assertIn("No report change was made", result)
         self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.rows(), [])
+
+    def test_real_but_not_displayed_finding_is_refused_without_prompt(self):
+        lines = [
+            f"[POC][R][GET] https://{HOST}/item-{number}?q=%3Cscript%3E"
+            for number in range(21)
+        ]
+        write("runs/t/r1/dalfox/output/dalfox_results.txt", "\\n".join(lines) + "\\n")
+        current = findings.collect("t", HOST)
+        self.assertEqual(len(current), 21)
+        hidden = list(current.values())[20]
+        init_report()
+        result = self.propose(finding_id=hidden["id"], title="Not shown to model")
+        self.assertIn("has not been displayed", result)
+        self.assertEqual(self.prompts, [])
         self.assertEqual(self.rows(), [])
 
     def test_fabricated_finding_id_is_refused_without_prompt_or_write(self):
