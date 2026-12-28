@@ -130,7 +130,7 @@ class ReportDraftTests(unittest.TestCase):
             f"[POC][R][GET] https://{HOST}/item-{number}?q=%3Cscript%3E"
             for number in range(21)
         ]
-        write("runs/t/r1/dalfox/output/dalfox_results.txt", "\\n".join(lines) + "\\n")
+        write("runs/t/r1/dalfox/output/dalfox_results.txt", "\n".join(lines) + "\n")
         current = findings.collect("t", HOST)
         self.assertEqual(len(current), 21)
         hidden = list(current.values())[20]
