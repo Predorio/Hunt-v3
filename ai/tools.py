@@ -2,12 +2,15 @@
 import fcntl
 import os
 import stat
+from pathlib import Path
 import subprocess
 import tempfile
 import time
 
 import policy
 from policy import ROOT
+
+CODE_ROOT = Path(__file__).resolve().parent.parent
 
 # name: (tier, argument style, description)
 MODULES = {
@@ -101,12 +104,17 @@ class Runner:
     def add_finding_to_report(self, finding_id, title, asset, severity):
         """Append one finding using report.sh; status is deliberately not an argument."""
         script = (
-            'source "$HUNT_ROOT/core/common.sh"\n'
-            'source "$HUNT_ROOT/core/logging.sh"\n'
-            'source "$HUNT_ROOT/core/report.sh"\n'
+            'source "$HUNT_CODE_ROOT/core/common.sh"\n'
+            'source "$HUNT_CODE_ROOT/core/logging.sh"\n'
+            'source "$HUNT_CODE_ROOT/core/report.sh"\n'
+            'report_init "$1" >/dev/null\n'
             'report_add_finding "$@"\n'
         )
-        env = {**policy.module_environment(), "HUNT_ROOT": str(ROOT)}
+        env = {
+            **policy.module_environment(),
+            "HUNT_ROOT": str(ROOT),
+            "HUNT_CODE_ROOT": str(CODE_ROOT),
+        }
         try:
             result = subprocess.run(
                 [policy.trusted_bash_path(), "-c", script, "hunt-report",
