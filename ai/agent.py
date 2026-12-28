@@ -124,7 +124,7 @@ class Agent:
             if not safe_title.strip():
                 return "Refused: the proposed title is empty after redaction."
             asset, severity = finding["location"], finding["severity"]
-            print("\\nProposed evidence report entry:")
+            print("\nProposed evidence report entry:")
             print(f"Finding ID: {finding['id']}")
             print(f"Asset: {asset}")
             print(f"Source tool: {finding['tool']}")
