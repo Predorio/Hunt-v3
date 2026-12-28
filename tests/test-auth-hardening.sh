@@ -66,14 +66,14 @@ printf 'argv_clean=%s\n' "$clean" >> "$FAKE_CURL_AUDIT"
 # issued for an incomplete POST.
 if [ "$referer" -eq 1 ]; then
   expected_count=3
-  [ -z "\${FAKE_EXPECT_EXTRA:-}" ] || expected_count=4
-  [ "\${#specs[@]}" -eq "$expected_count" ] || { echo "POST missing expected form fields" >&2; exit 99; }
+  [ -z "${FAKE_EXPECT_EXTRA:-}" ] || expected_count=4
+  [ "${#specs[@]}" -eq "$expected_count" ] || { echo "POST missing expected form fields" >&2; exit 99; }
 fi
 
-for spec in "\${specs[@]}"; do
+for spec in "${specs[@]}"; do
   case "$spec" in
     username@*|password@*|csrf_token@*)
-      value_file="\${spec#*@}"
+      value_file="${spec#*@}"
       [[ "$value_file" =~ ^/dev/fd/[0-9]+$ ]] || { echo "credential value was not passed through an inherited file descriptor" >&2; exit 90; }
       [ -r "$value_file" ] || { echo "credential descriptor is not readable" >&2; exit 91; }
       case "$spec" in
@@ -84,7 +84,7 @@ for spec in "\${specs[@]}"; do
       printf 'credential_fd=%s\n' "$value_file" >> "$FAKE_CURL_AUDIT"
       ;;
     *)
-      [ -n "\${FAKE_EXPECT_EXTRA:-}" ] && [ "$spec" = "$FAKE_EXPECT_EXTRA" ] || {
+      [ -n "${FAKE_EXPECT_EXTRA:-}" ] && [ "$spec" = "$FAKE_EXPECT_EXTRA" ] || {
         echo "unexpected static form field: $spec" >&2
         exit 95
       }
