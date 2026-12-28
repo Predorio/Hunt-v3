@@ -203,10 +203,8 @@ done < <(sed -n 's/^private_file=//p' "$FAKE_CURL_AUDIT")
   echo "FAIL: default login unexpectedly submitted an extra field"
   exit 1
 }
-grep -q '^EXTRA_FIELDS=
- <(while IFS='=' read -r key value; do
-  [ "$key" = "EXTRA_FIELDS" ] && printf 'EXTRA_FIELDS=%s\n' "$(printf '%s' "$value" | base64 -d)"
-done < "$CONFIG") || {
+SAVED_BASELINE_EXTRA=$(awk -F= '$1=="EXTRA_FIELDS" {print $2}' "$CONFIG" | base64 -d)
+[ -z "$SAVED_BASELINE_EXTRA" ] || {
   echo "FAIL: empty extra-field setting was not persisted"
   exit 1
 }
