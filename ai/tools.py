@@ -144,6 +144,11 @@ class Runner:
 
             print(f"\nApproval needed: {name} ({tier}) - {purpose}")
 
+            rate = os.environ.get("MAX_HTTP_RATE", "module default")
+            summary = (f"Target: {self.host} | workspace: {self.label} | "
+                       f"URLs: {count or 'set by module'} | rate: {rate}")
+            print(summary)
+
             # A session is offered only for the six wrappers that already
             # implement --auth, and only when the saved session is complete
             # and bound to this exact target host. The model cannot select it.
@@ -156,13 +161,7 @@ class Runner:
                 use_session = choice.strip() == "USE SESSION"
                 if use_session:
                     args.append("--auth")
-
-            rate = os.environ.get("MAX_HTTP_RATE", "module default")
-            summary = (f"Target: {self.host} | workspace: {self.label} | "
-                       f"URLs: {count or 'set by module'} | rate: {rate}")
-            if use_session:
-                summary += " | authentication: saved session will be used"
-            print(summary)
+                    print(summary + " | authentication: saved session will be used")
             if self.ask("Type APPROVE to run this tool once: ").strip() != "APPROVE":
                 return "The operator declined. Do not request this tool again unless asked."
 
