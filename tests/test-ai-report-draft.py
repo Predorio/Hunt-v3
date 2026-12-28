@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ROOT = Path(tempfile.mkdtemp(prefix="hunt-ai-report-draft-"))
 os.environ["HUNT_ROOT"] = str(ROOT)
 os.environ.pop("HUNT_STOP_FILE", None)
@@ -58,12 +59,16 @@ def write(relative, content):
 
 def init_report():
     script = (
-        'source "$HUNT_ROOT/core/common.sh"\n'
-        'source "$HUNT_ROOT/core/logging.sh"\n'
-        'source "$HUNT_ROOT/core/report.sh"\n'
+        'source "$PROJECT_ROOT/core/common.sh"\n'
+        'source "$PROJECT_ROOT/core/logging.sh"\n'
+        'source "$PROJECT_ROOT/core/report.sh"\n'
         'report_init "$1" >/dev/null\n'
     )
-    env = {**os.environ, "HUNT_ROOT": str(ROOT)}
+    env = {
+        **os.environ,
+        "HUNT_ROOT": str(ROOT),
+        "PROJECT_ROOT": str(PROJECT_ROOT),
+    }
     subprocess.run(["bash", "-c", script, "test-report", "t"],
                    cwd=ROOT, env=env, check=True, capture_output=True, text=True)
 
@@ -144,7 +149,8 @@ class ReportDraftTests(unittest.TestCase):
         self.assertEqual(row["severity"], self.finding["severity"])
         self.assertEqual(row["title"], "Missing access-control validation")
         self.assertEqual(row["status"], "Open")
-        # report_add_finding receives Runner.label as report_init's target_label.
+        # Runner.label initializes the report separately and is also the first
+        # argument to report_add_finding (which defensively initializes again).
         self.assertEqual(self.runner.label, "t")
         self.assertTrue((ROOT / "reports" / self.runner.label / "findings.csv").is_file())
 
