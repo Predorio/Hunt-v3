@@ -61,7 +61,9 @@ class ReportDraftTests(unittest.TestCase):
         )
         self.bot = agent.Agent(None, self.runner, "agent")
         # The model may only propose findings that were actually shown to it.
-        self.bot.call_tool("list_findings", "{}")
+        self.bot.displayed_finding_ids = agent._finding_ids_in_content(
+            agent.page(findings.collect("t", HOST))
+        )
 
     def propose(self, finding_id=None, title="Missing access control"):
         payload = {"finding_id": finding_id or self.finding["id"], "title": title}
